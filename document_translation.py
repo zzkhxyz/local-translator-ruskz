@@ -17,7 +17,7 @@ from translation import missing_legal_terms, protected_fields, translate_paragra
 MAX_FILE = 10 * 1024 * 1024
 MAX_CHARACTERS = 60_000
 MAX_PAGES = 40
-list_item = re.compile(r"^(\d+[.)])\s+(\S.*)$")
+list_item = re.compile(r"^(\d+[.)]|\d{1,2}(?:\.\d{1,2})+[.)]?)\s+(\S.*)$")
 party_line = re.compile(r"^(?:ИП|ТОО|АО|ООО|ЖШС|АҚ)\s+[^.!?]+$")
 label_pattern = re.compile(r"^(Кому|От|ИИН/БИН|Адрес|Тел\.?):\s*(.+)$", re.IGNORECASE)
 column_gap = re.compile(r"[ \t]{3,}")
@@ -42,6 +42,10 @@ def party_spellings(paragraphs):
 
 def fixed_form_text(text):
     # Translate field labels while preserving the supplied names and identifiers.
+    title = re.fullmatch(r"(ТЕСТОВЫЙ )?ДОГОВОР ПОСТАВКИ(\s*[•·—-]\s*№\s*[\w./-]+)", text, re.IGNORECASE)
+    if title:
+        label = "ЖЕТКІЗУ ШАРТЫНЫҢ СЫНАҚ НҰСҚАСЫ" if title[1] else "ЖЕТКІЗУ ШАРТЫ"
+        return label + title[2]
     match = label_pattern.fullmatch(text)
     if match:
         label, value = match.groups()
@@ -68,7 +72,9 @@ def fixed_form_text(text):
         return (f"Жоғарыда баяндалғанның негізінде Кредитор осы талап-хатты алған сәттен бастап "
                 f"{demand[1]} күнтізбелік күн ішінде мына талапты орындауды талап етеді:")
     return {"ПРЕТЕНЗИЯ": "ТАЛАП-ХАТ", "ПРИЛОЖЕНИЯ:": "ҚОСЫМШАЛАР:",
-            "(ПОДПИСЬ)": "(қолы)", "ДНЕЙ ПРОСРОЧКИ": "Кешіккен күндер"}.get(text.upper())
+            "ПРИЛОЖЕНИЯ И ПОДПИСИ": "Қосымшалар және қолтаңбалар",
+            "УЧЕБНЫЙ ЭКЗЕМПЛЯР": "ОҚУ ҮЛГІСІ", "(ПОДПИСЬ)": "(қолы)",
+            "ДНЕЙ ПРОСРОЧКИ": "Кешіккен күндер"}.get(text.upper())
 
 
 def pdf_blocks(text):

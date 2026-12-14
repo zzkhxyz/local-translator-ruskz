@@ -114,6 +114,10 @@ def missing_legal_terms(source, translation):
         # Keep the duration attached to downtime, not to a separate instruction.
         if not re.search(rf"{duration}[^.,;:]{{0,55}}(?:{condition})", translation, re.IGNORECASE):
             missing.append(downtime[0])
+    if re.search(r"\b(?:уплачивает|начисляется)\b[^.!?]*\bза день\b", source, re.IGNORECASE):
+        if (not re.search(r"әр\s*күн|әрбір\s+(?:күнтізбелік\s+)?күн|күн\s+сайын", translation, re.IGNORECASE)
+                or re.search(r"\bбір\s+күн\s+бұрын\b", translation, re.IGNORECASE)):
+            missing.append("за день")
     if (re.search(r"\bдоговор\w*", source, re.IGNORECASE)
             and not re.search(r"\b(?:вклад|депозит)\w*", source, re.IGNORECASE)
             and re.search(r"\bсалым\s+шарт\w*", translation, re.IGNORECASE)):
@@ -129,6 +133,8 @@ def clarify_ambiguous_terms(text):
     text = re.sub(r"\bпри простое\b", "при остановке работы", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне перечисляйте аванс\b", "не переводите аванс", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне прикладывайте договор\b", "не включайте договор в письмо", text, flags=re.IGNORECASE)
+    text = re.sub(r"(\b(?:уплачивает|начисляется)\b[^.!?]*)\bза день\b",
+                  r"\1за каждый день просрочки", text, flags=re.IGNORECASE)
     return inclusive_range.sub(r"в период с \1 по \2 включительно", text)
 
 

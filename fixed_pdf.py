@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
+from itertools import groupby
 import os
 from pathlib import Path
 import re
@@ -29,7 +30,11 @@ class Block:
     size: float
     color: tuple
     baselines: list[float]
-    mixed: bool
+    emphasis: list[tuple[str, str, tuple]]
+
+
+def char_style(char):
+    return char["fontname"], round(char["size"], 2), tuple(char["non_stroking_color"] or (0,))
 
 
 def source_blocks(page):
@@ -38,15 +43,20 @@ def source_blocks(page):
         text = box["text"].strip()
         if not text:
             continue
-        chars = [c for c in page.chars if c["text"].strip()
-                 and box["x0"] - .1 <= (c["x0"] + c["x1"]) / 2 <= box["x1"] + .1
+        chars = [c for c in page.chars if box["x0"] - .1 <= (c["x0"] + c["x1"]) / 2 <= box["x1"] + .1
                  and box["y0"] - .1 <= (c["y0"] + c["y1"]) / 2 <= box["y1"] + .1]
         if not chars:
             raise HTTPException(422, "Не удалось сопоставить текст с координатами PDF.")
-        styles = Counter((c["fontname"], round(c["size"], 2), tuple(c["non_stroking_color"] or (0,))) for c in chars)
-        font, size, color = styles.most_common(1)[0][0]
+        styles = Counter(char_style(c) for c in chars if c["text"].strip())
+        base = styles.most_common(1)[0][0]
+        font, size, color = base
+        emphasis = []
+        for style, group in groupby(sorted(chars, key=lambda c: c["x0"]), key=char_style):
+            phrase = "".join(item["text"] for item in group).strip()
+            if phrase and style != base:
+                emphasis.append((phrase, style[0], style[2]))
         baseline = Counter(round(c["matrix"][5], 2) for c in chars).most_common(1)[0][0]
-        current = Block(text, box["x0"], box["x1"], font, size, color, [baseline], len(styles) > 1)
+        current = Block(text, box["x0"], box["x1"], font, size, color, [baseline], emphasis)
         previous = blocks[-1] if blocks else None
         if (previous and abs(previous.left - current.left) < 1.5
                 and (previous.font, previous.size, previous.color) == (font, size, color)
@@ -57,7 +67,7 @@ def source_blocks(page):
             previous.text += " " + text
             previous.right = max(previous.right, current.right)
             previous.baselines.append(baseline)
-            previous.mixed |= current.mixed
+            previous.emphasis.extend(current.emphasis)
         else:
             blocks.append(current)
     return blocks
@@ -109,24 +119,55 @@ def choose_font(name):
     raise HTTPException(503, "Не найдены шрифты с поддержкой кириллицы для фиксированного PDF.")
 
 
-def fit_text(text, font, size, width, line_count):
+def locate_emphasis(text, emphasis, translated_phrases):
+    spans = []
+    unresolved = False
+    for phrase, source_font, color in emphasis:
+        target = translated_phrases.get(phrase, phrase).strip(" .,:;!?«»")
+        matches = list(re.finditer(rf"(?<!\w){re.escape(target)}(?!\w)", text, re.IGNORECASE)) if target else []
+        # Preserve a uniquely identifiable uppercase label even when the model
+        # shortens the same word inside the sentence.
+        stem = phrase.casefold()[:4]
+        if not matches and phrase.isalpha() and phrase.isupper() and len(phrase) >= 4:
+            matches = [match for match in re.finditer(r"\b[^\W\d_]{4,}\b", text)
+                       if match[0].isupper() and match[0].casefold().startswith(stem)]
+        if len(matches) != 1 or any(left < matches[0].end() and matches[0].start() < right
+                                    for left, right, *_ in spans):
+            unresolved = True
+            continue
+        font, fallback = choose_font(source_font)
+        spans.append((matches[0].start(), matches[0].end(), font, color))
+        unresolved |= fallback
+    return spans, unresolved
+
+
+def fit_text(text, font, size, width, line_count, color=(0,), emphasis=()):
     text = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), text.strip())
-    words = re.split(r"[ \t\r\n]+", text)
+    words = []
+    for match in re.finditer(r"[^ \t\r\n]+", text):
+        style = next(((face, fill) for start, end, face, fill in emphasis
+                      if match.start() < end and start < match.end()), (font, color))
+        words.append((match[0], *style))
     minimum = min(size, max(6.0, size * .55))
     attempts = [size - step * .25 for step in range(int((size - minimum) / .25) + 1)]
     for fitted in [*attempts, minimum]:
         lines = []
-        current = ""
-        for word in words:
-            trial = f"{current} {word}" if current else word
-            if current and pdfmetrics.stringWidth(trial, font, fitted) > width:
-                lines.append(current)
-                current = word
-            else:
-                current = trial
-        lines.append(current)
-        if len(lines) <= line_count and all(pdfmetrics.stringWidth(line, font, fitted) <= width for line in lines):
-            return fitted, lines
+        current = []
+        used = 0
+        gap = pdfmetrics.stringWidth(" ", font, fitted)
+        for word, face, fill in words:
+            length = pdfmetrics.stringWidth(word, face, fitted)
+            if current and used + gap + length > width:
+                lines.append((used, current))
+                current, used = [], 0
+            if length > width:
+                break
+            used += (gap if current else 0) + length
+            current.append((word, face, fill, length))
+        else:
+            lines.append((used, current))
+            if len(lines) <= line_count:
+                return fitted, gap, lines
     return None
 
 
@@ -139,19 +180,32 @@ def translated_blocks(blocks, progress):
         item = list_item.fullmatch(source)
         content = item[2] if item else source
         prefixes[index] = f"{item[1]} " if item else ""
-        if (value := fixed_form_text(content)) is not None:
+        column_label = {"ПОКАЗАТЕЛЬ": "Көрсеткіш", "ЗНАЧЕНИЕ": "Мәні", "ЕДИНИЦА": "Бірлік"}
+        if (value := fixed_form_text(content) or column_label.get(content.upper())) is not None:
             fixed[index] = value
         else:
             pending.append((index, content))
     model_reviews = {}
-    outputs = translate_paragraphs([text for _, text in pending], progress, sentencewise=True, review=model_reviews)
-    reviews = {pending[index][0]: value for index, value in model_reviews.items()}
+    phrases = list(dict.fromkeys(phrase for block in blocks for phrase, _, _ in block.emphasis))
+    inputs = [text for _, text in pending] + phrases
+    outputs = translate_paragraphs(inputs, progress, sentencewise=True, review=model_reviews)
+    reviews = {pending[index][0]: value for index, value in model_reviews.items() if index < len(pending)}
     names = party_spellings(originals)
-    for (index, _), value in zip(pending, outputs, strict=True):
+    for (index, _), value in zip(pending, outputs[:len(pending)], strict=True):
         for alias, spelling in names:
             value = alias.sub(lambda _: spelling, value)
         fixed[index] = value
-    return [prefixes[index] + fixed[index] for index in range(len(originals))], reviews
+    return ([prefixes[index] + fixed[index] for index in range(len(originals))],
+            reviews, dict(zip(phrases, outputs[len(pending):], strict=True)))
+
+
+def draw_color(canvas, color):
+    if len(color) == 3:
+        canvas.setFillColorRGB(*color)
+    elif len(color) == 4:
+        canvas.setFillColorCMYK(*color)
+    else:
+        canvas.setFillGray(color[0])
 
 
 def translate_fixed_pdf(data, progress):
@@ -180,7 +234,7 @@ def translate_fixed_pdf(data, progress):
     all_blocks = [block for blocks in page_blocks for block in blocks]
     if sum(len(block.text) for block in all_blocks) > MAX_CHARACTERS:
         raise HTTPException(413, "Разделите документ на части до 60 000 символов.")
-    translated, reviews = translated_blocks(all_blocks, progress)
+    translated, reviews, phrase_translations = translated_blocks(all_blocks, progress)
     writer = PdfWriter(clone_from=reader)
     writer.remove_text()
     warnings = []
@@ -201,28 +255,33 @@ def translate_fixed_pdf(data, progress):
                 warnings.append({"page": number, "block": identifier, "reason": "fields"})
                 result = block.text
             font, fallback = choose_font(block.font)
-            if fallback or block.mixed:
+            spans, unresolved = locate_emphasis(result, block.emphasis, phrase_translations if result != block.text else {})
+            if fallback or unresolved:
                 warnings.append({"page": number, "block": identifier, "reason": "font"})
-            fitted = fit_text(result, font, block.size, block.right - block.left + .15, len(block.baselines))
+            fitted = fit_text(result, font, block.size, block.right - block.left + .15,
+                              len(block.baselines), block.color, spans)
             if fitted is None:
                 warnings.append({"page": number, "block": identifier, "reason": "overflow"})
-                fitted = fit_text(block.text, font, block.size, block.right - block.left + .15, len(block.baselines))
+                spans, _ = locate_emphasis(block.text, block.emphasis, {})
+                fitted = fit_text(block.text, font, block.size, block.right - block.left + .15,
+                                  len(block.baselines), block.color, spans)
             if fitted is None:
                 raise HTTPException(422, f"Страница {number}, блок {identifier}: не удалось вписать даже исходный текст.")
-            size, lines = fitted
+            size, gap, lines = fitted
             shrunk += int(size < block.size - .01)
-            canvas.setFont(font, size)
-            if len(block.color) == 3:
-                canvas.setFillColorRGB(*block.color)
-            elif len(block.color) == 4:
-                canvas.setFillColorCMYK(*block.color)
-            else:
-                canvas.setFillGray(block.color[0])
-            for baseline, line in zip(block.baselines, lines):
+            for baseline, (used, line) in zip(block.baselines, lines):
+                x = block.left
                 if len(block.baselines) == 1 and abs((block.left + block.right - width) / 2) < 1.5:
-                    canvas.drawCentredString((block.left + block.right) / 2, baseline, line)
-                else:
-                    canvas.drawString(block.left, baseline, line)
+                    x = (block.left + block.right - used) / 2
+                text_object = canvas.beginText(x, baseline)
+                for word_number, (word, face, color, _) in enumerate(line):
+                    if word_number:
+                        text_object.setFont(font, size)
+                        text_object.textOut(" ")
+                    text_object.setFont(face, size)
+                    draw_color(text_object, color)
+                    text_object.textOut(word)
+                canvas.drawText(text_object)
         canvas.showPage()
         canvas.save()
         page.merge_page(PdfReader(BytesIO(overlay.getvalue())).pages[0])
