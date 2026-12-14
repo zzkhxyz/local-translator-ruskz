@@ -1,0 +1,12 @@
+services:
+  translator:
+    build: .
+    ports:
+      - "127.0.0.1:8092:8092"
+    volumes:
+      - type: bind
+        source: "${MODEL_DIR:-./model}"
+        target: /models/kazrush
+        read_only: true
+        bind:
+          create_host_path: false

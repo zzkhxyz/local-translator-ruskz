@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Перевод на казахский</title>
+<style>
+  * { box-sizing: border-box; }
+  body { background: #e9eff4; color: #182a40; font: 16px/1.5 "Segoe UI",sans-serif; margin: 0; }
+  main { margin: 7vh auto; width: min(940px, calc(100% - 32px)); }
+  h1 { font: bold clamp(32px, 6vw, 57px)/1.1 Georgia,serif; margin: 0 0 24px; }
+  form { background: white; border: 1px solid #a7b7c8; border-left: 6px solid #22558f; padding: clamp(14px, 4vw, 28px); }
+  .panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  @media (max-width: 600px) { .panes { grid-template-columns: 1fr; } }
+  label { display: block; font-weight: 650; }
+  textarea { display: block; width: 100%; min-height: 220px; resize: vertical; margin-top: 6px; border: 1px solid #778da3; border-radius: 4px; padding: 12px; font: inherit; color: inherit; }
+  textarea[readonly] { background: #f3f7fb; }
+  button { margin: 14px 8px 0 0; padding: 8px 14px; font: inherit; border: 1px solid #22558f; border-radius: 4px; color: #22558f; background: white; }
+  button[type=submit] { color: white; background: #22558f; }
+  button:disabled { opacity: .55; }
+  :focus-visible { outline: 3px solid #ad4b16; outline-offset: 2px; }
+  #status { min-height: 24px; margin-bottom: 0; }
+  a { color: #22558f; }
+  #document-form { margin-top: 24px; }
+  #document-form h2 { margin: 0 0 12px; }
+  input[type=file] { display: block; max-width: 100%; margin-top: 8px; }
+  progress { width: 100%; }
+  [hidden] { display: none !important; }
+</style>
+<main>
+  <h1>Перевод на казахский</h1>
+  <form>
+    <div class="panes">
+      <label>Русский<textarea id="source" maxlength="60000" required placeholder="Вставьте текст до 60 000 символов"></textarea></label>
+      <label lang="kk">Қазақша<textarea id="result" lang="kk" readonly></textarea></label>
+    </div>
+    <button type="submit">Перевести</button>
+    <button id="copy" type="button" disabled>Скопировать перевод</button>
+    <p id="status" role="status"></p>
+  </form>
+  <form id="document-form">
+    <h2>Перевести документ</h2>
+    <label for="document-file">DOCX или PDF с текстом</label>
+    <input id="document-file" type="file" accept=".docx,.pdf" required>
+    <p>До 10 МиБ. Результат скачивается в Word.</p>
+    <button type="submit">Перевести документ</button>
+    <p id="document-status" role="status"></p>
+    <progress id="document-progress" aria-label="Прогресс перевода" hidden></progress>
+    <a id="document-download" hidden>Скачать черновик в DOCX</a>
+  </form>
+  <p><a href="/docs">Документация API</a></p>
+</main>
+<script>
+  const form = document.querySelector('form');
+  const source = document.querySelector('#source');
+  const result = document.querySelector('#result');
+  const status = document.querySelector('#status');
+  const submit = form.querySelector('[type=submit]');
+  const copy = document.querySelector('#copy');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    submit.disabled = source.readOnly = copy.disabled = true;
+    result.value = '';
+    status.textContent = 'Перевожу… При первом запросе загружается модель.';
+    try {
+      const response = await fetch('/v1/translate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: source.value})
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Проверьте текст и повторите попытку.');
+      result.value = data.translation;
+      status.textContent = 'Готово за ' + (data.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
+        + (data.review_lines.length ? ' Нужна сверка строк: ' + data.review_lines.join(', ') + '.' : '');
+      copy.disabled = false;
+    } catch (error) {
+      status.textContent = error instanceof TypeError ? 'Нет связи с локальным сервисом.' : error.message;
+    } finally {
+      submit.disabled = source.readOnly = false;
+    }
+  });
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(result.value);
+      status.textContent = 'Перевод скопирован.';
+    } catch {
+      result.select();
+      status.textContent = 'Нажмите Ctrl+C, чтобы скопировать выделенный текст.';
+    }
+  });
+
+  const documentForm = document.querySelector('#document-form');
+  const documentFile = document.querySelector('#document-file');
+  const documentStatus = document.querySelector('#document-status');
+  const documentProgress = document.querySelector('#document-progress');
+  const documentDownload = document.querySelector('#document-download');
+  const documentSubmit = documentForm.querySelector('button');
+
+  async function readJSON(response) {
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось обработать запрос.');
+    return data;
+  }
+
+  documentForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    documentDownload.hidden = true;
+    documentProgress.hidden = false;
+    documentProgress.removeAttribute('value');
+    documentStatus.textContent = 'Готовлю документ…';
+    documentSubmit.disabled = true;
+    try {
+      const body = new FormData();
+      body.append('file', documentFile.files[0]);
+      const task = await readJSON(await fetch('/v1/documents', {method: 'POST', body}));
+      const url = '/v1/documents/' + encodeURIComponent(task.id);
+      for (;;) {
+        const state = await readJSON(await fetch(url, {cache: 'no-store'}));
+        if (state.status === 'error') throw new Error(state.detail);
+        if (state.status === 'done') {
+          documentDownload.href = url + '/download';
+          documentDownload.hidden = false;
+          documentStatus.textContent = 'Черновик готов за ' + (state.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
+            + (state.numeric_warnings.length ? ' Оставлен исходный текст из-за расхождений в числах, ссылках или реквизитах. Фрагменты: ' + state.numeric_warnings.join(', ') + '.' : '')
+            + (state.terminology_warnings.length ? ' Проверьте термины во фрагментах: ' + state.terminology_warnings.join(', ') + '.' : '')
+            + (state.skipped ? ' Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.' : '');
+          break;
+        }
+        if (state.total) {
+          documentProgress.max = state.total;
+          documentProgress.value = state.completed;
+          documentStatus.textContent = 'Переведено фрагментов: ' + state.completed + ' из ' + state.total + '.';
+        }
+        await new Promise(resolve => setTimeout(resolve, 700));
+      }
+    } catch (error) {
+      documentStatus.textContent = error instanceof TypeError ? 'Связь с сервисом прервалась.' : error.message;
+    } finally {
+      documentProgress.hidden = true;
+      documentSubmit.disabled = false;
+    }
+  });
+</script>
+</html>

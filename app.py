@@ -1,0 +1,125 @@
+from pathlib import Path
+import re
+from threading import Lock, Thread
+from time import monotonic, perf_counter
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+from document_translation import MAX_FILE, translate_document
+from translation import load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
+
+app = FastAPI(title="Russian–Kazakh Translator")
+job = Lock()
+documents = {}
+docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+class TranslationRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=60_000)
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")
+
+
+@app.get("/health")
+def health():
+    return {"model_files_present": (model_path / "model.safetensors").is_file(),
+            "model_loaded": bool(load_engine.cache_info().currsize)}
+
+
+@app.post("/v1/translate")
+def translate(request: TranslationRequest):
+    if not request.text.strip():
+        raise HTTPException(422, "Введите текст для перевода.")
+    if not job.acquire(blocking=False):
+        raise HTTPException(429, "Выполняется другой перевод. Попробуйте чуть позже.")
+    started = perf_counter()
+    try:
+        parts = re.split(r"(\r\n|\n|\r)", request.text.strip())
+        reviews = {}
+        result = translate_paragraphs(parts, sentencewise=True, review=reviews)
+        return {"translation": "".join(result),
+                "check_numbers": any(changed for changed, _ in reviews.values())
+                or any(protected_fields(a) != protected_fields(b) for a, b in zip(parts, result)),
+                "review_lines": [index for index, (source, translated) in enumerate(
+                    zip(parts[::2], result[::2], strict=True), 1)
+                    if (index - 1) * 2 in reviews or protected_fields(source) != protected_fields(translated)
+                    or missing_legal_terms(source, translated)],
+                "elapsed_ms": round((perf_counter() - started) * 1000)}
+    finally:
+        job.release()
+
+
+def process_document(record, extension, data):
+    started = perf_counter()
+    try:
+        output, warnings, skipped, terminology_warnings = translate_document(
+            extension, data, lambda done, total: record.update(completed=done, total=total),
+        )
+        record.update(result=output, numeric_warnings=warnings, skipped=skipped,
+                      terminology_warnings=terminology_warnings,
+                      status="done", elapsed_ms=round((perf_counter() - started) * 1000))
+    except HTTPException as error:
+        record.update(status="error", detail=error.detail)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Document translation failed")
+        record.update(status="error", detail="Не удалось обработать документ.")
+    finally:
+        record["finished_at"] = monotonic()
+        job.release()
+
+
+@app.post("/v1/documents", status_code=202)
+def submit_document(file: UploadFile):
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in {".docx", ".pdf"}:
+        raise HTTPException(415, "Выберите DOCX или PDF.")
+    if not job.acquire(blocking=False):
+        raise HTTPException(429, "Выполняется другой перевод. Попробуйте чуть позже.")
+    try:
+        data = file.file.read(MAX_FILE + 1)
+        if not data:
+            raise HTTPException(422, "Файл пуст.")
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, "Загрузите файл размером до 10 МиБ.")
+        for key in list(documents):
+            if monotonic() - documents[key].get("finished_at", 0) > 600:
+                del documents[key]
+        while len(documents) >= 3:
+            del documents[next(iter(documents))]
+        key = uuid4().hex
+        record = {"status": "running", "completed": 0, "total": 0}
+        documents[key] = record
+        Thread(target=process_document, args=(record, extension, data), daemon=True).start()
+    except Exception:
+        job.release()
+        raise
+    return {"id": key}
+
+
+def get_document(key):
+    record = documents.get(key)
+    if record is None or monotonic() - record.get("finished_at", monotonic()) > 600:
+        raise HTTPException(404, "Задание не найдено или срок хранения истёк.")
+    return record
+
+
+@app.get("/v1/documents/{key}")
+def document_status(key: str):
+    return {name: value for name, value in get_document(key).copy().items()
+            if name not in {"result", "finished_at"}}
+
+
+@app.get("/v1/documents/{key}/download")
+def download_document(key: str):
+    record = get_document(key)
+    if record["status"] != "done":
+        raise HTTPException(409, "Готового перевода пока нет.")
+    return Response(record["result"], media_type=docx_media_type,
+                    headers={"Content-Disposition": 'attachment; filename="translation-kk-draft.docx"'})

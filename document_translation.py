@@ -1,0 +1,243 @@
+from io import BytesIO
+import re
+from zipfile import BadZipFile, ZipFile
+
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import RGBColor
+from docx.opc.exceptions import PackageNotFoundError
+from docx.text.paragraph import Paragraph
+from fastapi import HTTPException
+from lxml.etree import XMLSyntaxError
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+
+from translation import missing_legal_terms, protected_fields, translate_paragraphs
+
+MAX_FILE = 10 * 1024 * 1024
+MAX_CHARACTERS = 60_000
+MAX_PAGES = 40
+list_item = re.compile(r"^(\d+[.)])\s+(\S.*)$")
+party_line = re.compile(r"^(?:ИП|ТОО|АО|ООО|ЖШС|АҚ)\s+[^.!?]+$")
+label_pattern = re.compile(r"^(Кому|От|ИИН/БИН|Адрес|Тел\.?):\s*(.+)$", re.IGNORECASE)
+column_gap = re.compile(r"[ \t]{3,}")
+labels = {"кому": "Кімге", "от": "Кімнен", "иин/бин": "ЖСН/БСН",
+          "адрес": "Мекенжайы", "тел": "Тел.", "тел.": "Тел."}
+party_kind = r"(?:ИП|ТОО|АО|ООО|ЖК|ЖШС|АҚ)"
+
+
+def party_spellings(paragraphs):
+    spellings = []
+    for text in paragraphs:
+        match = re.fullmatch(
+            rf"(?:Кому|От):\s*((?:{party_kind}\s+)+[«\"]?([^«\"»\n]+?)[»\"]?)", text.strip()
+        )
+        if match:
+            original, name = match.groups()
+            core = rf"[«\"]?{re.escape(name)}[»\"]?"
+            alias = rf"(?<!\w)(?:(?:{party_kind}\s+)+{core}(?:\s+{party_kind})*|{core}(?:\s+{party_kind})+)(?!\w)"
+            spellings.append((re.compile(alias, re.IGNORECASE), original))
+    return spellings
+
+
+def fixed_form_text(text):
+    # Translate field labels while preserving the supplied names and identifiers.
+    match = label_pattern.fullmatch(text)
+    if match:
+        label, value = match.groups()
+        if label.casefold() == "адрес":
+            value = re.sub(r"\bкв\.?\s*(\d+[А-Яа-я]?)\b", r"\1-пәтер", value)
+        return f"{labels[label.casefold()]}: {value}"
+    if party_line.fullmatch(text) or text.startswith("___"):
+        return text
+    if date := re.fullmatch(r"от\s+(\d{2}\.\d{2}\.\d{4})", text, re.IGNORECASE):
+        return f"{date[1]} ж."
+    total = re.fullmatch(
+        r"Общая сумма к оплате на (\d{2}\.\d{2}\.\d{4}):\s*"
+        r"([\d \u00a0\u202f]+(?:[.,]\d+)?)\s+тенге(\s+\(ноль тенге\))?(\.)?", text,
+        re.IGNORECASE,
+    )
+    if total:
+        words = " (нөл теңге)" if total[3] else ""
+        return f"{total[1]} күнгі жағдай бойынша төленуге тиіс жалпы сома: {total[2]} теңге{words}{total[4] or ''}"
+    demand = re.fullmatch(
+        r"На основании изложенного Кредитор требует в течение (\d+) календарных дней "
+        r"с момента получения настоящей претензии:", text, re.IGNORECASE,
+    )
+    if demand:
+        return (f"Жоғарыда баяндалғанның негізінде Кредитор осы талап-хатты алған сәттен бастап "
+                f"{demand[1]} күнтізбелік күн ішінде мына талапты орындауды талап етеді:")
+    return {"ПРЕТЕНЗИЯ": "ТАЛАП-ХАТ", "ПРИЛОЖЕНИЯ:": "ҚОСЫМШАЛАР:",
+            "(ПОДПИСЬ)": "(қолы)"}.get(text.upper())
+
+
+def pdf_blocks(text):
+    for block in re.split(r"\n[ \t]*\n+", text):
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        current = []
+        for line in lines:
+            heading = line.isupper() and line.isalpha()
+            standalone = heading or fixed_form_text(line) is not None or bool(column_gap.search(line))
+            if current and re.search(r"\b[A-Z0-9]+(?:-[A-Z0-9]+)+-$", current[-1]) and re.match(r"^[A-Z0-9]", line):
+                current[-1] += line
+                continue
+            if current and (standalone or list_item.match(line)):
+                yield " ".join(current)
+                current = []
+            if standalone:
+                yield line
+            else:
+                current.append(line)
+        if current:
+            yield " ".join(current)
+
+
+def read_word(data):
+    with ZipFile(BytesIO(data)) as archive:
+        if sum(entry.file_size for entry in archive.infolist()) > 80 * 1024 * 1024:
+            raise HTTPException(413, "Распакованный документ превышает 80 МиБ.")
+    document = Document(BytesIO(data))
+    paragraphs = [(node, document) for node in document.element.body.xpath(".//w:p")]
+    seen = set()
+    for section in document.sections:
+        for story in (section.header, section.footer, section.first_page_header,
+                      section.first_page_footer, section.even_page_header, section.even_page_footer):
+            if story.is_linked_to_previous or story.part in seen:
+                continue
+            seen.add(story.part)
+            paragraphs.extend((node, story) for node in story._element.xpath(".//w:p"))
+    return document, [Paragraph(node, parent) for node, parent in paragraphs]
+
+
+def read_pdf(data):
+    reader = PdfReader(BytesIO(data))
+    if reader.is_encrypted:
+        raise HTTPException(422, "Сначала снимите пароль с PDF.")
+    if not len(reader.pages) or len(reader.pages) > MAX_PAGES:
+        raise HTTPException(422, "PDF должен содержать от 1 до 40 страниц.")
+    document = Document()
+    normal = document.styles["Normal"]
+    normal.font.name = "Times New Roman"
+    normal.font.color.rgb = RGBColor(0, 0, 0)
+    paragraphs = []
+    for number, page in enumerate(reader.pages, 1):
+        text = page.extract_text(extraction_mode="layout").strip()
+        if not text:
+            raise HTTPException(422, f"На странице {number} нет текстового слоя. Сначала выполните OCR.")
+        if number > 1:
+            document.add_page_break()
+        blocks = list(pdf_blocks(text))
+        table = None
+        for index, block in enumerate(blocks):
+            columns = column_gap.split(block)
+            next_columns = column_gap.split(blocks[index + 1]) if index + 1 < len(blocks) else []
+            if len(columns) > 1 and (len(columns) == len(next_columns)
+                                     or table is not None and len(columns) == len(table.columns)):
+                if table is None or len(columns) != len(table.columns):
+                    table = document.add_table(rows=0, cols=len(columns))
+                    table.style = "Table Grid"
+                row = table.add_row()
+                for cell, value in zip(row.cells, columns, strict=True):
+                    cell.text = value.strip()
+                    paragraphs.append(cell.paragraphs[0])
+                for cell, value in zip(row.cells, columns, strict=True):
+                    if re.match(r"^[+−-]?\d", value):
+                        cell.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+                continue
+            table = None
+            if block.isalpha() and block.isupper():
+                heading = document.add_heading(block, level=1)
+                heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                heading.runs[0].font.name = "Times New Roman"
+                heading.runs[0].font.color.rgb = RGBColor(0, 0, 0)
+                paragraphs.append(heading)
+            else:
+                paragraphs.append(document.add_paragraph(" ".join(block.split())))
+    return document, paragraphs
+
+
+def translate_document(extension, data, progress):
+    try:
+        document, candidates = read_word(data) if extension == ".docx" else read_pdf(data)
+    except (BadZipFile, PackageNotFoundError, PdfReadError, XMLSyntaxError, KeyError, ValueError) as error:
+        raise HTTPException(422, "Файл повреждён или его формат не поддерживается.") from error
+
+    editable = []
+    skipped = 0
+    for paragraph in candidates:
+        if not paragraph.text.strip():
+            continue
+        # Preserve fields, hyperlinks, drawings and tracked changes as a whole.
+        if paragraph._p.xpath(
+            ".//w:hyperlink | .//w:fldChar | .//w:fldSimple | .//w:drawing | "
+            ".//w:object | .//w:ins | .//w:del | .//w:footnoteReference | .//w:endnoteReference"
+        ):
+            skipped += 1
+            continue
+        editable.append(paragraph)
+
+    originals = [paragraph.text for paragraph in editable]
+    if not originals:
+        raise HTTPException(422, "В документе нет доступного для перевода текста.")
+    if sum(map(len, originals)) > MAX_CHARACTERS:
+        raise HTTPException(413, "Разделите документ на части до 60 000 символов.")
+    prefixes = []
+    to_translate = []
+    fixed_results = {}
+    for index, source in enumerate(originals):
+        item = list_item.fullmatch(source.strip())
+        prefixes.append(f"{item[1]} " if item else "")
+        content = item[2] if item else source.strip()
+        fixed = fixed_form_text(content)
+        if fixed is not None:
+            fixed_results[index] = fixed
+        else:
+            to_translate.append(content)
+    piece_reviews = {}
+    results = iter(translate_paragraphs(to_translate, progress, sentencewise=True, review=piece_reviews))
+    names = party_spellings(originals)
+    translated = []
+    reviews = {}
+    model_index = 0
+    for index, prefix in enumerate(prefixes):
+        if index in fixed_results:
+            result = fixed_results[index]
+        else:
+            result = next(results)
+            if model_index in piece_reviews:
+                reviews[index] = piece_reviews[model_index]
+            model_index += 1
+            for alias, spelling in names:
+                result = alias.sub(lambda _: spelling, result)
+        translated.append(prefix + result)
+    warnings = []
+    terminology_warnings = []
+    for index, (paragraph, source, result) in enumerate(zip(editable, originals, translated, strict=True), 1):
+        if source == result:
+            continue
+        runs = [run for run in paragraph.runs if run.text]
+        if not runs:
+            continue
+        changed, missing = reviews.get(index - 1, (False, []))
+        if changed or protected_fields(source) != protected_fields(result):
+            warnings.append(index)
+            if paragraph.part == document.part:
+                document.add_comment(
+                    runs[0], text=f"Оставлен исходный текст: в переводе изменились числа, ссылки или реквизиты. Черновик: {result}",
+                    author="Проверка перевода", initials="ПП",
+                )
+            continue
+        for run in runs[1:]:
+            run.text = ""
+        runs[0].text = result
+        missing = list(dict.fromkeys([*missing, *missing_legal_terms(source, result)]))
+        if missing:
+            terminology_warnings.append(index)
+            if paragraph.part == document.part:
+                document.add_comment(
+                    runs[0], text=f"Проверьте перевод терминов: {', '.join(missing)}. Исходный текст: {source}",
+                    author="Проверка перевода", initials="ПП",
+                )
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue(), warnings, skipped, terminology_warnings
