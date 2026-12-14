@@ -1,9 +1,11 @@
 FROM python:3.13-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 \
     && pip install --no-cache-dir -r requirements.txt
-COPY app.py translation.py document_translation.py index.html ./
+COPY app.py translation.py document_translation.py fixed_pdf.py index.html ./
 ENV TRANSLATOR_MODEL=/models/kazrush HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
     PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001:10001

@@ -41,7 +41,8 @@
     <h2>Перевести документ</h2>
     <label for="document-file">DOCX или PDF с текстом</label>
     <input id="document-file" type="file" accept=".docx,.pdf" required>
-    <p>До 10 МиБ. Результат скачивается в Word.</p>
+    <p>До 10 МиБ. Для PDF можно сохранить расположение блоков.</p>
+    <label><input id="fixed-layout" type="checkbox"> Сохранить расположение блоков и скачать PDF</label>
     <button type="submit">Перевести документ</button>
     <p id="document-status" role="status"></p>
     <progress id="document-progress" aria-label="Прогресс перевода" hidden></progress>
@@ -95,6 +96,12 @@
   const documentProgress = document.querySelector('#document-progress');
   const documentDownload = document.querySelector('#document-download');
   const documentSubmit = documentForm.querySelector('button');
+  const fixedLayout = document.querySelector('#fixed-layout');
+  fixedLayout.disabled = true;
+  documentFile.addEventListener('change', () => {
+    fixedLayout.disabled = !documentFile.files[0]?.name.toLowerCase().endsWith('.pdf');
+    fixedLayout.checked = !fixedLayout.disabled;
+  });
 
   async function readJSON(response) {
     const data = await response.json();
@@ -112,6 +119,7 @@
     try {
       const body = new FormData();
       body.append('file', documentFile.files[0]);
+      if (fixedLayout.checked) body.append('layout', 'fixed');
       const task = await readJSON(await fetch('/v1/documents', {method: 'POST', body}));
       const url = '/v1/documents/' + encodeURIComponent(task.id);
       for (;;) {
@@ -119,10 +127,15 @@
         if (state.status === 'error') throw new Error(state.detail);
         if (state.status === 'done') {
           documentDownload.href = url + '/download';
+          documentDownload.textContent = state.format === 'pdf' ? 'Скачать PDF' : 'Скачать черновик в DOCX';
           documentDownload.hidden = false;
           documentStatus.textContent = 'Черновик готов за ' + (state.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
             + (state.numeric_warnings.length ? ' Оставлен исходный текст из-за расхождений в числах, ссылках или реквизитах. Фрагменты: ' + state.numeric_warnings.join(', ') + '.' : '')
             + (state.terminology_warnings.length ? ' Проверьте термины во фрагментах: ' + state.terminology_warnings.join(', ') + '.' : '')
+            + (state.shrunk_blocks ? ' Уменьшен шрифт в блоках: ' + state.shrunk_blocks + '.' : '')
+            + (state.layout_warnings?.length ? ' Проверьте блоки PDF (страница/блок): '
+              + state.layout_warnings.map(item => item.page + '/' + item.block + ' (' +
+                {font: 'шрифт', terminology: 'термины', fields: 'реквизиты', overflow: 'не помещается'}[item.reason] + ')').join(', ') + '.' : '')
             + (state.skipped ? ' Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.' : '');
           break;
         }

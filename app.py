@@ -1,14 +1,16 @@
 from pathlib import Path
 import re
+from typing import Annotated, Literal
 from threading import Lock, Thread
 from time import monotonic, perf_counter
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from document_translation import MAX_FILE, translate_document
+from fixed_pdf import translate_fixed_pdf
 from translation import load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
 
 app = FastAPI(title="Russian–Kazakh Translator")
@@ -55,12 +57,19 @@ def translate(request: TranslationRequest):
         job.release()
 
 
-def process_document(record, extension, data):
+def process_document(record, extension, data, layout):
     started = perf_counter()
     try:
-        output, warnings, skipped, terminology_warnings = translate_document(
-            extension, data, lambda done, total: record.update(completed=done, total=total),
-        )
+        def progress(done, total):
+            record.update(completed=done, total=total)
+
+        if layout == "fixed":
+            output, layout_warnings, shrunk = translate_fixed_pdf(data, progress)
+            warnings, skipped, terminology_warnings = [], 0, []
+            record.update(format="pdf", layout_warnings=layout_warnings, shrunk_blocks=shrunk)
+        else:
+            output, warnings, skipped, terminology_warnings = translate_document(extension, data, progress)
+            record.update(format="docx")
         record.update(result=output, numeric_warnings=warnings, skipped=skipped,
                       terminology_warnings=terminology_warnings,
                       status="done", elapsed_ms=round((perf_counter() - started) * 1000))
@@ -76,10 +85,12 @@ def process_document(record, extension, data):
 
 
 @app.post("/v1/documents", status_code=202)
-def submit_document(file: UploadFile):
+def submit_document(file: UploadFile, layout: Annotated[Literal["editable", "fixed"], Form()] = "editable"):
     extension = Path(file.filename or "").suffix.lower()
     if extension not in {".docx", ".pdf"}:
         raise HTTPException(415, "Выберите DOCX или PDF.")
+    if layout == "fixed" and extension != ".pdf":
+        raise HTTPException(415, "Фиксированное расположение доступно для PDF.")
     if not job.acquire(blocking=False):
         raise HTTPException(429, "Выполняется другой перевод. Попробуйте чуть позже.")
     try:
@@ -96,7 +107,7 @@ def submit_document(file: UploadFile):
         key = uuid4().hex
         record = {"status": "running", "completed": 0, "total": 0}
         documents[key] = record
-        Thread(target=process_document, args=(record, extension, data), daemon=True).start()
+        Thread(target=process_document, args=(record, extension, data, layout), daemon=True).start()
     except Exception:
         job.release()
         raise
@@ -121,5 +132,8 @@ def download_document(key: str):
     record = get_document(key)
     if record["status"] != "done":
         raise HTTPException(409, "Готового перевода пока нет.")
+    if record["format"] == "pdf":
+        return Response(record["result"], media_type="application/pdf",
+                        headers={"Content-Disposition": 'attachment; filename="translation-kk-layout.pdf"'})
     return Response(record["result"], media_type=docx_media_type,
                     headers={"Content-Disposition": 'attachment; filename="translation-kk-draft.docx"'})
