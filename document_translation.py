@@ -12,6 +12,8 @@ from lxml.etree import XMLSyntaxError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from docx_styles import replace_paragraph_text
+from legal_forms import LABELS, MONTHS, STYLE_WORDS, company_name, localize_address, preserve_typography, request_header, request_item
 from translation import missing_legal_terms, protected_fields, translate_paragraphs
 
 MAX_FILE = 10 * 1024 * 1024
@@ -19,10 +21,8 @@ MAX_CHARACTERS = 60_000
 MAX_PAGES = 40
 list_item = re.compile(r"^(\d+[.)]|\d{1,2}(?:\.\d{1,2})+[.)]?)\s+(\S.*)$")
 party_line = re.compile(r"^(?:ИП|ТОО|АО|ООО|ЖШС|АҚ)\s+[^.!?]+$")
-label_pattern = re.compile(r"^(Кому|От|ИИН/БИН|Адрес|Тел\.?):\s*(.+)$", re.IGNORECASE)
+label_pattern = re.compile(r"^(Кому|От|ИИН/БИН|БИН|ИИН|Адрес|Тел\.?):\s*(.+)$", re.IGNORECASE)
 column_gap = re.compile(r"[ \t]{3,}")
-labels = {"кому": "Кімге", "от": "Кімнен", "иин/бин": "ЖСН/БСН",
-          "адрес": "Мекенжайы", "тел": "Тел.", "тел.": "Тел."}
 party_kind = r"(?:ИП|ТОО|АО|ООО|ЖК|ЖШС|АҚ)"
 
 
@@ -34,9 +34,10 @@ def party_spellings(paragraphs):
         )
         if match:
             original, name = match.groups()
-            core = rf"[«\"]?{re.escape(name)}[»\"]?"
+            variant = re.escape(name).replace("К", "[КҚ]").replace("к", "[кқ]")
+            core = rf"[«\"]?{variant}[»\"]?"
             alias = rf"(?<!\w)(?:(?:{party_kind}\s+)+{core}(?:\s+{party_kind})*|{core}(?:\s+{party_kind})+)(?!\w)"
-            spellings.append((re.compile(alias, re.IGNORECASE), original))
+            spellings.append((re.compile(alias, re.IGNORECASE), company_name(original)))
     return spellings
 
 
@@ -50,10 +51,30 @@ def fixed_form_text(text):
     if match:
         label, value = match.groups()
         if label.casefold() == "адрес":
-            value = re.sub(r"\bкв\.?\s*(\d+[А-Яа-я]?)\b", r"\1-пәтер", value)
-        return f"{labels[label.casefold()]}: {value}"
+            value = localize_address(value)
+        elif label.casefold() in {"кому", "от"}:
+            value = company_name(value)
+        return f"{LABELS[label.casefold()]}: {value}"
+    if re.fullmatch(r"(?:ТОО|АО|ИП)\s+«[^»]+»\s+_{3,}.*", text):
+        return company_name(text)
     if party_line.fullmatch(text) or text.startswith("___"):
-        return text
+        return company_name(text)
+    if header := request_header(text):
+        return header
+    if heading := re.fullmatch(r"УВЕДОМЛЕНИЕ\s*(№\s*[\w./-]+)", text, re.IGNORECASE):
+        return f"ХАБАРЛАМА {heading[1]}"
+    balance = re.fullmatch(
+        r"Сводная таблица взаиморасч[её]тов по состоянию на (\d{2}\.\d{2}\.\d{4})(?:\s*г\.)?:",
+        text, re.IGNORECASE,
+    )
+    if balance:
+        return f"{balance[1]} күнгі өзара есеп айырысудың жиынтық кестесі:"
+    remainder = re.fullmatch(r"Остаток к оплате за (\w+) (\d{4})(?:\s*г\.)?", text, re.IGNORECASE)
+    if remainder and (month := MONTHS.get(remainder[1].casefold())):
+        return f"{remainder[2]} ж. {month} үшін төлем қалдығы"
+    service_total = re.fullmatch(r"Общая стоимость услуг по Договору (№\s*[\w./-]+)", text, re.IGNORECASE)
+    if service_total:
+        return f"{service_total[1]} шарттағы қызметтердің құны"
     if date := re.fullmatch(r"от\s+(\d{2}\.\d{2}\.\d{4})", text, re.IGNORECASE):
         return f"{date[1]} ж."
     total = re.fullmatch(
@@ -71,7 +92,11 @@ def fixed_form_text(text):
     if demand:
         return (f"Жоғарыда баяндалғанның негізінде Кредитор осы талап-хатты алған сәттен бастап "
                 f"{demand[1]} күнтізбелік күн ішінде мына талапты орындауды талап етеді:")
-    return {"ПРЕТЕНЗИЯ": "ТАЛАП-ХАТ", "ПРИЛОЖЕНИЯ:": "ҚОСЫМШАЛАР:",
+    if text.upper() == "ПРИЛОЖЕНИЯ:":
+        return "ҚОСЫМШАЛАР:" if text.isupper() else "Қосымшалар:"
+    return {"ПРЕТЕНЗИЯ": "ТАЛАП-ХАТ", "ЗНАЧЕНИЕ / СУММА": "Мәні / Сомасы",
+            "ФАКТИЧЕСКИ ОПЛАЧЕНО ЗАКАЗЧИКОМ": "Тапсырыс беруші нақты төлеген сома",
+            "ШТРАФНЫЕ САНКЦИИ И НЕУСТОЙКА": "Айыппұлдар мен тұрақсыздық айыбы",
             "ПРИЛОЖЕНИЯ И ПОДПИСИ": "Қосымшалар және қолтаңбалар",
             "УЧЕБНЫЙ ЭКЗЕМПЛЯР": "ОҚУ ҮЛГІСІ", "(ПОДПИСЬ)": "(қолы)",
             "ДНЕЙ ПРОСРОЧКИ": "Кешіккен күндер"}.get(text.upper())
@@ -190,11 +215,19 @@ def translate_document(extension, data, progress):
     prefixes = []
     to_translate = []
     fixed_results = {}
+    request_list = False
+    request_indexes = []
     for index, source in enumerate(originals):
         item = list_item.fullmatch(source.strip())
         prefixes.append(f"{item[1]} " if item else "")
         content = item[2] if item else source.strip()
-        fixed = fixed_form_text(content)
+        intro = request_header(content)
+        if not item:
+            request_list = intro is not None
+        fixed = request_item(content) if item and request_list else None
+        if fixed is not None:
+            request_indexes.append(index)
+        fixed = fixed or intro or fixed_form_text(content)
         if fixed is not None:
             fixed_results[index] = fixed
         else:
@@ -215,6 +248,9 @@ def translate_document(extension, data, progress):
             model_index += 1
             for alias, spelling in names:
                 result = alias.sub(lambda _: spelling, result)
+        result = preserve_typography(originals[index], result)
+        if index in request_indexes and index + 1 in request_indexes:
+            result = result.rstrip(".") + ";"
         translated.append(prefix + result)
     warnings = []
     terminology_warnings = []
@@ -233,15 +269,19 @@ def translate_document(extension, data, progress):
                     author="Проверка перевода", initials="ПП",
                 )
             continue
-        for run in runs[1:]:
-            run.text = ""
-        runs[0].text = result
+        uncertain_style = replace_paragraph_text(paragraph, result, STYLE_WORDS)
+        anchor = next((run for run in paragraph.runs if run.text), runs[0])
+        if uncertain_style and paragraph.part == document.part:
+            document.add_comment(
+                anchor, text="Проверьте выделения внутри абзаца: не все исходные фрагменты удалось однозначно сопоставить.",
+                author="Проверка оформления", initials="ПО",
+            )
         missing = list(dict.fromkeys([*missing, *missing_legal_terms(source, result)]))
         if missing:
             terminology_warnings.append(index)
             if paragraph.part == document.part:
                 document.add_comment(
-                    runs[0], text=f"Проверьте перевод терминов: {', '.join(missing)}. Исходный текст: {source}",
+                    anchor, text=f"Проверьте перевод терминов: {', '.join(missing)}. Исходный текст: {source}",
                     author="Проверка перевода", initials="ПП",
                 )
     output = BytesIO()

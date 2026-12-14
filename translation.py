@@ -101,6 +101,8 @@ def missing_legal_terms(source, translation):
     missing = [match.group() for pattern, equivalent in legal_terms
                if (match := re.search(pattern, source, re.IGNORECASE))
                and not re.search(equivalent, translation, re.IGNORECASE)]
+    if re.search(r"\bштрафн\w+\s+санкци\w*", source, re.IGNORECASE) and re.search(r"\bайыппұл", translation, re.IGNORECASE):
+        missing = [term for term in missing if not term.casefold().startswith("санкци")]
     dates = inclusive_range.search(source)
     if dates and re.search(
         rf"{re.escape(dates[1])}[^.,;:]{{0,35}}{re.escape(dates[2])}[^.,;:]{{0,25}}(?:дейін|аралығында)",
