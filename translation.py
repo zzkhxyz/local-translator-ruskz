@@ -35,8 +35,13 @@ legal_terms = (
     (r"\bне ранее\b", r"ерте|бұрын\s+емес"),
     (r"\bне рассматривается\b", r"қаралмай|қарауға\s+жатпай"),
     (r"\bне удаляйте\b", r"өшірме|жойма|жоюға\s+болмай|өшіруге\s+болмай"),
-    (r"\bне прикладывайте\b", r"тіркеме|қоспа|қоса\s+берме"),
+    (r"\bне (?:прикладывайте|прикрепляйте|добавляйте во вложение)\b", r"тіркеме|қоспа|қоса\s+берме"),
     (r"\bне перечисляйте\b", r"аударма|аударуға\s+болмай|аударуға\s+жол\s+берілмей"),
+    (r"\bне (?:отключайте|выключайте)\b", r"өшірме|ажыратпа|сөндірме|тоқтатпа|өшіруге\s+болмай"),
+    (r"\bне включен[аоы]?\b", r"кірмей|қосылма|енгізілме|қамтылма"),
+    (r"\bпроверки инженером\b", r"инженер"),
+    (r"\bпроверки специалистом\b", r"маман"),
+    (r"\bпроверки комиссией\b", r"комиссия"),
     (r"\bбанковск\w+\s+гаранти\w*", r"банк\w*\s+кепіл"),
     (r"\b(?:только после|только затем)\b", r"ғана|тек"),
     (r"(?<!\w)а не частично\b", r"ішінара\s+емес|ішінара\s+болма"),
@@ -109,7 +114,7 @@ def missing_legal_terms(source, translation):
         translation,
     ) and "қоса алғанда" in translation.lower():
         missing = [term for term in missing if term.lower() not in {"не ранее", "не позднее"}]
-    downtime = re.search(r"\bпри простое\b[^.,;:]*?\b(?:более|свыше)\s+(\d+)\s+минут", source, re.IGNORECASE)
+    downtime = re.search(r"\bпри простое\b[^.,;:]*?\b(?:более|свыше|дольше)\s+(\d+)\s+минут", source, re.IGNORECASE)
     if downtime:
         duration = re.escape(downtime[1]) + r"\s+минут\w*"
         condition = r"тоқта\w*|істеме\w*|тұрып\s+қал\w*|іркіліс"
@@ -124,17 +129,30 @@ def missing_legal_terms(source, translation):
             and not re.search(r"\b(?:вклад|депозит)\w*", source, re.IGNORECASE)
             and re.search(r"\bсалым\s+шарт\w*", translation, re.IGNORECASE)):
         missing.append("договор")
+    if re.search(r"\bво вложение\b", source, re.IGNORECASE) and re.search(r"\bсалым\w*", translation, re.IGNORECASE):
+        missing.append("во вложение")
+    if re.search(r"\bпока\b[^.!?]*\bсогласует договор\b", source, re.IGNORECASE):
+        if not re.search(r"\bшарт\w*\b.{0,45}\b(?:келіс|бекіт|мақұлда)\w*", translation, re.IGNORECASE):
+            missing.append("согласует договор")
     return missing
 
 
 def clarify_ambiguous_terms(text):
     subjects = {"серверов": "серверы не работают", "оборудования": "оборудование не работает",
+                "насосов": "насосы не работают",
                 "системы": "система не работает"}
-    text = re.sub(r"\bпри простое\s+(серверов|оборудования|системы)\b",
+    text = re.sub(r"\bпри простое\s+(серверов|оборудования|насосов|системы)\b",
                   lambda match: "если " + subjects[match[1].lower()], text, flags=re.IGNORECASE)
     text = re.sub(r"\bпри простое\b", "при остановке работы", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bне перечисляйте аванс\b", "не переводите аванс", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bне перечисляйте\b", "не переводите", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне прикладывайте договор\b", "не включайте договор в письмо", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bне добавляйте во вложение\b", "не прикрепляйте к письму", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bпока руководитель не согласует договор\b",
+                  "до того, как руководитель одобрит договор", text, flags=re.IGNORECASE)
+    reviewers = {"инженером": "инженер", "специалистом": "специалист", "комиссией": "комиссия"}
+    text = re.sub(r"\bдо завершения проверки (инженером|специалистом|комиссией)\b",
+                  lambda match: f"пока {reviewers[match[1].lower()]} не завершит проверку",
+                  text, flags=re.IGNORECASE)
     text = re.sub(r"(\b(?:уплачивает|начисляется)\b[^.!?]*)\bза день\b",
                   r"\1за каждый день просрочки", text, flags=re.IGNORECASE)
     return inclusive_range.sub(r"в период с \1 по \2 включительно", text)
@@ -169,6 +187,45 @@ def restore_identifiers(text, slots):
         if count != 1:
             return ""
     return text
+
+
+def fixed_payment_instruction(text):
+    match = re.fullmatch(
+        r"Перечислите\s+([\d\u00a0\u202f ]+(?:[.,]\d+)?)\s+тенге\s+на\s+сч[её]т\s+"
+        r"([A-Z]{2}\d{2}[A-Z0-9]{11,30}),\s*код\s+([A-Z][A-Z\d-]+)(\.?)",
+        text, re.IGNORECASE,
+    )
+    if match:
+        return f"{match[1]} теңгені {match[2]} шотына аударыңыз, коды {match[3]}{match[4]}"
+    penalty = re.fullmatch(
+        r"(При просрочке оплаты|При просрочке поставки|За просрочку)\s+"
+        r"(исполнитель|подрядчик|поставщик|покупатель|заказчик)\s+уплачивает\s+"
+        r"(\d+(?:[,.]\d+)?)\s*%\s*(суммы|цены)\s+за день(\.?)", text, re.IGNORECASE,
+    )
+    if penalty:
+        context = {"при просрочке оплаты": "Төлем мерзімі өткен жағдайда",
+                   "при просрочке поставки": "Жеткізу мерзімі өткен жағдайда",
+                   "за просрочку": "Мерзім өткен жағдайда"}[penalty[1].lower()]
+        party = {"исполнитель": "Орындаушы", "подрядчик": "Мердігер", "поставщик": "Өнім беруші",
+                 "покупатель": "Сатып алушы", "заказчик": "Тапсырыс беруші"}[penalty[2].lower()]
+        amount = {"суммы": "соманың", "цены": "бағаның"}[penalty[4].lower()]
+        return f"{context} {party} әрбір кешіккен күн үшін {amount} {penalty[3]} %-ын төлейді{penalty[5]}"
+    return None
+
+
+def fixed_attachment_instruction(text):
+    match = re.fullmatch(
+        r"Приложите\s+(сч[её]т|акт|накладную|копию договора),\s*но\s+не\s+"
+        r"(?:добавляйте во вложение|прикладывайте|прикрепляйте)\s+"
+        r"(доверенность|копию удостоверения|оригинал договора)(\.?)", text, re.IGNORECASE,
+    )
+    if not match:
+        return None
+    included = {"счет": "шотты", "акт": "актіні", "накладную": "жүкқұжатты",
+                "копию договора": "шарттың көшірмесін"}[match[1].lower().replace("ё", "е")]
+    excluded = {"доверенность": "сенімхатты", "копию удостоверения": "куәліктің көшірмесін",
+                "оригинал договора": "шарттың түпнұсқасын"}[match[2].lower()]
+    return f"{included.capitalize()} тіркеңіз, бірақ {excluded} қоса тіркемеңіз{match[3]}"
 
 
 def split_long_paragraph(text, tokenizer):
@@ -224,6 +281,10 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     }
     # Batch similar lengths to limit decoder padding, then reconstruct original order.
     pieces = list(dict.fromkeys(piece for group in pieces_by_paragraph.values() for piece in group))
+    if sentencewise:
+        translations.update((piece, fixed) for piece in pieces
+                            if (fixed := fixed_payment_instruction(piece) or fixed_attachment_instruction(piece)) is not None)
+        pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
     for offset in range(0, len(pieces), 4):
         batch = pieces[offset:offset + 4]

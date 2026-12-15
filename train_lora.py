@@ -40,12 +40,14 @@ def evaluate(model, tokenizer, dataset, device):
             for row, output in zip(batch, tokenizer.batch_decode(tokens, skip_special_tokens=True), strict=True):
                 output = normalize_kazakh(output)
                 missing = [pattern for pattern in row["must"] if not re.search(pattern, output, re.IGNORECASE)]
+                invented = [pattern for pattern in row.get("forbid", []) if re.search(pattern, output, re.IGNORECASE)]
                 fields_ok = protected_fields(row["ru"]) == protected_fields(output)
                 rows.append({"ru": row["ru"], "reference": row["kk"], "output": output,
-                             "missing_checks": missing, "fields_ok": fields_ok})
+                             "missing_checks": missing, "forbidden_matches": invented, "fields_ok": fields_ok})
     return {
         "chrf": round(corpus_chrf([row["output"] for row in rows], [[row["reference"] for row in rows]]).score, 2),
-        "checks_passed": sum(not row["missing_checks"] and row["fields_ok"] for row in rows),
+        "checks_passed": sum(not row["missing_checks"] and not row["forbidden_matches"] and row["fields_ok"] for row in rows),
+        "forbidden_triggered": sum(bool(row["forbidden_matches"]) for row in rows),
         "fields_passed": sum(row["fields_ok"] for row in rows),
         "seconds": round(perf_counter() - started, 2),
         "rows": rows,
