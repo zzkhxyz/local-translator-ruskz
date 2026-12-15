@@ -17,3 +17,5 @@ run-*/
 *.zip
 *.log
 evaluation.json
+lora_train_candidates.jsonl
+release-gate.json

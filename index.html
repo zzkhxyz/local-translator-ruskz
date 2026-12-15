@@ -135,7 +135,8 @@
             + (state.shrunk_blocks ? ' Уменьшен шрифт в блоках: ' + state.shrunk_blocks + '.' : '')
             + (state.layout_warnings?.length ? ' Проверьте блоки PDF (страница/блок): '
               + state.layout_warnings.map(item => item.page + '/' + item.block + ' (' +
-                {font: 'шрифт', terminology: 'смысл или текст', fields: 'реквизиты', overflow: 'не помещается'}[item.reason] + ')').join(', ') + '.' : '')
+                (item.reason === 'overflow' ? 'оставлен оригинал, перевод не помещается при ' + item.minimum_pt.toLocaleString('ru') + ' пт' :
+                  {font: 'шрифт', terminology: 'смысл или текст', fields: 'реквизиты'}[item.reason]) + ')').join(', ') + '.' : '')
             + (state.skipped ? ' Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.' : '');
           break;
         }

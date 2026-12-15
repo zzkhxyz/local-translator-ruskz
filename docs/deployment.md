@@ -50,3 +50,26 @@ curl --fail http://127.0.0.1:8092/health
 4. Запустите два перевода одновременно и убедитесь, что портал обрабатывает `429`.
 
 Базовая модель использовалась в контрольных проверках. Два пилотных LoRA-адаптера не дали преимущества и по умолчанию не загружаются.
+
+## Сбор правок и обучение LoRA
+
+Сохраняйте оригинал, машинный черновик и исправленную копию одного формата. Для DOCX используйте исходную структуру абзацев и таблиц. Для текстового PDF нужны одинаковые границы извлечённых строк, поэтому при правках с перевёрсткой надёжнее передать редактируемые DOCX.
+
+```powershell
+python collect_corrections.py original.docx draft.docx corrected.docx --output lora_train_candidates.jsonl
+python train_lora.py --model model --data training-faithfulness.json --corrections lora_train_candidates.jsonl --replay kazparc-replay.jsonl --output run-02 --steps 100
+```
+
+Пометьте проверенные пары `"approved": true`. Изменения с расхождением реквизитов или количества предложений пропускаются. Для корпоративных текстов держите JSONL и отчёты в локальном хранилище отдела. В `kazparc-replay.jsonl` у каждой строки должны быть поля `ru` и `kk` из обучающей части [KazParC](https://huggingface.co/datasets/issai/kazparc). Каждый шаг в этом режиме использует три пары из правок и одну из общего корпуса. Чтобы продолжить с ранее принятого адаптера, добавьте `--previous-adapter run-01/adapter`.
+
+В конце обучения скрипт запускает автотесты и проверяет реальный пайплайн на 20 технических примерах и отдельной контрольной выборке. Регрессия в пройденном контрольном примере, потеря реквизитов или падение chrF блокируют выпуск. Адаптер сохраняется для диагностики, а результат проверки записывается в `release-gate.json`. Решение о включении адаптера принимайте после проверки этого отчёта и вычитки документов. Разделяйте рабочие документы целиком между обучением и контролем.
+
+## CTranslate2 INT8
+
+```powershell
+python -m pip install -r requirements-ct2.txt -r requirements-training.txt
+python export_ct2.py --model model --output model-ct2
+python validate_release.py --model model --ct2 model-ct2 --output ct2-release-gate.json
+```
+
+Для экспорта действующего LoRA добавьте `--adapter` к команде экспорта и `--baseline-adapter` с тем же путём к проверке. Если проверка пройдена, укажите абсолютный путь к экспорту в `TRANSLATOR_CT2_MODEL`. Параллельно задавать `TRANSLATOR_ADAPTER` при запуске CTranslate2 нельзя, так как он использует уже объединённые веса. В Compose задайте `TRANSLATOR_WITH_CT2=1`, `MODEL_DIR` с путём к экспорту на сервере и `TRANSLATOR_CT2_MODEL=/models/kazrush`. Для возврата к PyTorch очистите `TRANSLATOR_CT2_MODEL` и укажите исходный каталог модели.

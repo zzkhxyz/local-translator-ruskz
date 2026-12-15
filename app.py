@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import re
 from typing import Annotated, Literal
 from threading import Lock, Thread
@@ -30,7 +31,9 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"model_files_present": (model_path / "model.safetensors").is_file(),
+    ct2 = os.environ.get("TRANSLATOR_CT2_MODEL")
+    present = (Path(ct2) / "model.bin").is_file() if ct2 else (model_path / "model.safetensors").is_file()
+    return {"model_files_present": present, "backend": "ctranslate2" if ct2 else "pytorch",
             "model_loaded": bool(load_engine.cache_info().currsize)}
 
 

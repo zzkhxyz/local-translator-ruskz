@@ -9,6 +9,7 @@ TECHNICAL_FIELDS = (
     r"|(?<!\w)\d+(?:[.,]\d+)?[ \u00a0]*×[ \u00a0]*(?:\d+(?:[.,]\d+)?|[A-Za-z][A-Za-z0-9-]*)"
     r"|(?<!\w)[A-Za-z][A-Za-z0-9]*[ \u00a0]*(?:≤|≥|±|<|>)[ \u00a0]*\d+(?:[.,]\d+)?"
     r"|№[ \u00a0]*\d+(?:[/-][0-9A-ZА-ЯЁ]+)*"
+    r"|(?<![\w-])PostgreSQL(?:-[A-Z0-9]+)*(?!\w)"
     r"|(?<!\w)[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]+-[A-Z]{2,}[A-Z0-9-]*(?!\w)"
     r"|(?<!\w)(?:[A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]+)*|ПСИ|СКЗИ)(?!\w)"
 )
@@ -23,6 +24,7 @@ numbered_line = re.compile(
 )
 
 _glossary = json.loads(Path(__file__).with_name("technical-glossary.json").read_text(encoding="utf-8"))
+NAMED_ACRONYMS = frozenset(_glossary["acronym_cases"])
 _term_checks = [
     (re.compile(row["source"], re.IGNORECASE), re.compile(row["target"], re.IGNORECASE))
     for row in _glossary["checks"]
@@ -72,9 +74,75 @@ def expand_technical_shorthand(text):
     return re.sub(r"\bлиц\.(?=\s+(?:на\s+)?(?:ПО\b|программ))", "лицензий", text, flags=re.IGNORECASE)
 
 
+_acronym_context = re.compile(r"\b((?i:к|через|из|для|без|о))\s+(PostgreSQL|VPN)(?![\w-])")
+_acronym_location = re.compile(
+    r"^([Вв])\s+(VPN|PostgreSQL)(?=\s+(?:ограничьте|проверьте|настройте|измените|зафиксируйте)\b)"
+)
+_acronym_nouns = {
+    "PostgreSQL": {"к": "системе", "через": "систему", "о": "системе", "genitive": "системы"},
+    "VPN": {"к": "сети", "через": "сеть", "о": "сети", "genitive": "сети"},
+}
+
+
+def expand_acronym_context(text):
+    # A nearby noun carries the case when the model sees a numeric identifier slot.
+    text = _acronym_location.sub(lambda m: f"{m[1]} {_acronym_nouns[m[2]]['о']} {m[2]}", text)
+
+    def replacement(match):
+        preposition, acronym = match.groups()
+        nouns = _acronym_nouns[acronym]
+        noun = nouns.get(preposition.lower(), nouns["genitive"])
+        return f"{preposition} {noun} {acronym}"
+
+    return _acronym_context.sub(replacement, text)
+
+
+def normalize_technical_terms(text):
+    for rule in _glossary["context_rewrites"]:
+        def replacement(match):
+            return rule["forms"].get(match[1].casefold(), match[0])
+        text = re.sub(rule["source"], replacement, text, flags=re.IGNORECASE)
+    return text
+
+
+_case_groups = (
+    ("ға", "ге", "қа", "ке"), ("да", "де", "та", "те"),
+    ("дан", "ден", "тан", "тен", "нан", "нен"),
+    ("ның", "нің", "дың", "дің", "тың", "тің"), ("ны", "ні", "ды", "ді", "ты", "ті"),
+)
+_case_ending = re.compile(
+    rf"\b({'|'.join(_glossary['acronym_cases'])})[-‑–]"
+    rf"({'|'.join(ending for group in _case_groups for ending in group)})(?!\w)"
+)
+_carrier_endings = {
+    "желіде": "желісінде", "желіге": "желісіне", "желіден": "желісінен",
+    "желіні": "желісін", "желінің": "желісінің",
+    "жүйеде": "жүйесінде", "жүйеге": "жүйесіне", "жүйеден": "жүйесінен",
+    "жүйені": "жүйесін", "жүйенің": "жүйесінің",
+}
+_carrier_pattern = re.compile(
+    r"\b(VPN\s+(?=желі)|PostgreSQL\s+(?=жүйе))("
+    + "|".join(_carrier_endings) + r")\b"
+)
+
+
+def acronym_case(text):
+    def replacement(match):
+        name, ending = match.groups()
+        index = next(index for index, forms in enumerate(_case_groups) if ending in forms)
+        return name + _glossary["acronym_cases"][name][index]
+
+    text = _case_ending.sub(replacement, text)
+    return _carrier_pattern.sub(lambda match: match[1] + _carrier_endings[match[2]], text)
+
+
 def technical_term_issues(source, result):
     missing = [match[0] for original, equivalent in _term_checks
                if (match := original.search(source)) and not equivalent.search(result)]
     if re.fullmatch(r"(?:\d+\s+)?лиц\.", source, re.IGNORECASE) and not re.search(r"лицензи", result, re.IGNORECASE):
         missing.append("уточнить сокращение «лиц.»")
+    for acronym in ("PostgreSQL", "VPN"):
+        if (re.match(rf"^[Вв]\s+{acronym}(?![\w-])", source)
+                and re.search(rf"\b{acronym}\s+жыл\w*", result)):
+            missing.append(f"уточнить связь с {acronym}")
     return missing

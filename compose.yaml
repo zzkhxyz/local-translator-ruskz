@@ -1,6 +1,11 @@
 services:
   translator:
-    build: .
+    build:
+      context: .
+      args:
+        TRANSLATOR_WITH_CT2: "${TRANSLATOR_WITH_CT2:-0}"
+    environment:
+      TRANSLATOR_CT2_MODEL: "${TRANSLATOR_CT2_MODEL:-}"
     ports:
       - "127.0.0.1:8092:8092"
     volumes:

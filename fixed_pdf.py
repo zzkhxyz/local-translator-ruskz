@@ -34,6 +34,7 @@ class Block:
     emphasis: list[tuple[str, str, tuple]]
     row_context: str = ""
     available_right: float | None = None
+    cell_floor: float | None = None
 
 
 def char_style(char):
@@ -73,27 +74,64 @@ def source_blocks(page):
             previous.emphasis.extend(current.emphasis)
         else:
             blocks.append(current)
+    left_margin = min((block.left for block in blocks), default=0)
     for block in blocks:
         if re.fullmatch(r"(?:\d+\s+)?лиц\.", block.text, re.IGNORECASE):
             block.row_context = " ".join(other.text for other in blocks
                                          if abs(other.baselines[0] - block.baselines[0]) < 2)
-        block.available_right = cell_right_edge(page, block, blocks)
+        block.available_right, block.cell_floor = cell_space(page, block, blocks)
+        if (block.cell_floor is None and len(block.baselines) == 1 and abs(block.left - left_margin) < 1.5
+                and page.width * .03 <= left_margin <= page.width * .22):
+            block.available_right = margin_space(page, block, blocks, left_margin)
     return blocks
 
 
-def cell_right_edge(page, block, blocks):
+def margin_space(page, block, blocks, margin):
+    bottom = block.baselines[-1] - block.size * .25
+    top = block.baselines[0] + block.size
+    obstacles = [other.left for other in blocks if other.left > block.right
+                 and other.baselines[0] + other.size > bottom
+                 and other.baselines[-1] - other.size * .25 < top]
+    obstacles.extend(item["x0"] for item in (*page.lines, *page.rects, *page.images)
+                     if item["x0"] >= block.right and item["y1"] > bottom and item["y0"] < top)
+    edge = min([page.width - margin, *(x - 2 for x in obstacles)])
+    return max(block.right, edge)
+
+
+def cell_space(page, block, blocks):
     baseline = block.baselines[0]
     cells = [rect for rect in page.rects if rect["height"] <= block.size * 5
              and rect["x0"] <= block.left <= block.right <= rect["x1"] + .1
              and rect["y0"] <= baseline <= rect["y1"]]
     if not cells:
-        return block.right
+        vertical = sorted((line for line in page.lines
+                           if line["height"] > 1 and line["width"] < .5
+                           and line["y0"] <= baseline <= line["y1"]), key=lambda line: line["x0"])
+        left = next((line for line in reversed(vertical) if line["x0"] <= block.left), None)
+        right = next((line for line in vertical if line["x0"] >= block.right - .1), None)
+        if left and right and right["x0"] > left["x0"]:
+            levels = sorted(line["y0"] for line in page.lines if line["height"] < .5
+                            and line["x0"] <= left["x0"] + .5 and line["x1"] >= right["x0"] - .5
+                            and all(item["y0"] - .5 <= line["y0"] <= item["y1"] + .5
+                                    for item in (left, right)))
+            bottom = next((level for level in reversed(levels) if level < baseline), None)
+            top = next((level for level in levels if level > baseline), None)
+            if bottom is not None and top is not None and top - bottom <= block.size * 5:
+                cells.append({"x0": left["x0"], "x1": right["x0"], "y0": bottom, "y1": top,
+                              "width": right["x0"] - left["x0"], "height": top - bottom})
+    if not cells:
+        return block.right, None
     cell = min(cells, key=lambda rect: (rect["width"], rect["height"]))
     edge = cell["x1"] - max(2, min(12, block.left - cell["x0"]))
     for other in blocks:
         if abs(baseline - other.baselines[0]) < 2 and other.left > block.right:
             edge = min(edge, other.left - 2)
-    return max(block.right, edge)
+    floor = cell["y0"] + 2
+    for other in blocks:
+        if (other is not block and other.left < edge and other.right > block.left
+                and cell["y0"] < other.baselines[0] <= block.baselines[-1]):
+            floor = max(floor, other.baselines[0] + other.size)
+    return max(block.right, edge), floor
 
 
 FONT_GROUPS = {
@@ -164,7 +202,7 @@ def locate_emphasis(text, emphasis, translated_phrases):
     return spans, unresolved
 
 
-def fit_text(text, font, size, width, line_count, color=(0,), emphasis=()):
+def fit_text(text, font, size, width, line_count, color=(0,), emphasis=(), *, extra_height=0):
     text = technical_fields.sub(lambda match: match[0].replace(" ", "\u00a0"), text.strip())
     text = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), text)
     words = []
@@ -172,7 +210,7 @@ def fit_text(text, font, size, width, line_count, color=(0,), emphasis=()):
         style = next(((face, fill) for start, end, face, fill in emphasis
                       if match.start() < end and start < match.end()), (font, color))
         words.append((match[0], *style))
-    minimum = min(size, max(6.0, size * .55))
+    minimum = min(size, max(7.0, size * .8))
     attempts = [size - step * .25 for step in range(int((size - minimum) / .25) + 1)]
     for fitted in [*attempts, minimum]:
         lines = []
@@ -190,7 +228,8 @@ def fit_text(text, font, size, width, line_count, color=(0,), emphasis=()):
             current.append((word, face, fill, length))
         else:
             lines.append((used, current))
-            if len(lines) <= line_count:
+            extra_lines = int(extra_height // (fitted * 1.15))
+            if len(lines) <= line_count + extra_lines:
                 return fitted, gap, lines
     return None
 
@@ -285,10 +324,13 @@ def translate_fixed_pdf(data, progress):
             if fallback or unresolved:
                 warnings.append({"page": number, "block": identifier, "reason": "font"})
             width_limit = (block.available_right or block.right) - block.left + .15
+            extra_height = (max(0, block.baselines[-1] - block.cell_floor - block.size * .25)
+                            if block.cell_floor is not None else 0)
             fitted = fit_text(result, font, block.size, width_limit,
-                              len(block.baselines), block.color, spans)
+                              len(block.baselines), block.color, spans, extra_height=extra_height)
             if fitted is None:
-                warnings.append({"page": number, "block": identifier, "reason": "overflow"})
+                warnings.append({"page": number, "block": identifier, "reason": "overflow",
+                                 "minimum_pt": round(min(block.size, max(7, block.size * .8)), 2)})
                 spans, _ = locate_emphasis(block.text, block.emphasis, {})
                 fitted = fit_text(block.text, font, block.size, width_limit,
                                   len(block.baselines), block.color, spans)
@@ -296,9 +338,13 @@ def translate_fixed_pdf(data, progress):
                 raise HTTPException(422, f"Страница {number}, блок {identifier}: не удалось вписать даже исходный текст.")
             size, gap, lines = fitted
             shrunk += int(size < block.size - .01)
-            for baseline, (used, line) in zip(block.baselines, lines):
+            baselines = block.baselines + [
+                block.baselines[-1] - size * 1.15 * (row + 1)
+                for row in range(max(0, len(lines) - len(block.baselines)))
+            ]
+            for baseline, (used, line) in zip(baselines, lines):
                 x = block.left
-                if len(block.baselines) == 1 and abs((block.left + block.right - width) / 2) < 1.5:
+                if len(lines) == 1 and abs((block.left + block.right - width) / 2) < 1.5:
                     x = (block.left + block.right - used) / 2
                 text_object = canvas.beginText(x, baseline)
                 for word_number, (word, face, color, _) in enumerate(line):

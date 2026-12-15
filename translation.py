@@ -8,8 +8,9 @@ import re
 from fastapi import HTTPException
 from razdel import sentenize
 from technical_text import (
-    TECHNICAL_FIELDS, expand_technical_shorthand, fixed_technical_label, protect_abbreviation_dots,
-    phone_extension, split_numbered_line, technical_fields, technical_term_issues,
+    NAMED_ACRONYMS, TECHNICAL_FIELDS, acronym_case, expand_acronym_context, expand_technical_shorthand, fixed_technical_label,
+    normalize_technical_terms, protect_abbreviation_dots, phone_extension, split_numbered_line,
+    technical_fields, technical_term_issues,
 )
 
 model_path = Path(os.environ.get("TRANSLATOR_MODEL", Path(__file__).with_name("model")))
@@ -84,6 +85,16 @@ def _normalize_prose(text):
 
 @lru_cache(maxsize=1)
 def load_engine():
+    ct2_path = os.environ.get("TRANSLATOR_CT2_MODEL")
+    if ct2_path:
+        if os.environ.get("TRANSLATOR_ADAPTER"):
+            raise HTTPException(503, "Для CTranslate2 укажите модель с уже объединёнными весами.")
+        import ctranslate2
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(ct2_path, local_files_only=True)
+        engine = ctranslate2.Translator(ct2_path, device="cpu", compute_type="default", intra_threads=2)
+        return None, tokenizer, engine
     if not (model_path / "model.safetensors").is_file():
         raise HTTPException(503, "Файлы модели не найдены.")
     import torch
@@ -178,12 +189,9 @@ def missing_legal_terms(source, translation):
 
 
 def clarify_ambiguous_terms(text):
-    text = expand_technical_shorthand(text)
-    log_cases = {"логи": "журналы", "логов": "журналов", "логам": "журналам",
-                 "логами": "журналами", "логах": "журналах"}
-    text = re.sub(r"\bтранзакционн\w+\s+(логи|логов|логам|логами|логах)\b",
-                  lambda match: log_cases[match[1].casefold()] + " транзакций", text, flags=re.IGNORECASE)
-    text = re.sub(r"\bпредиктивн(?=\w+\s+аналити)", "прогнозн", text, flags=re.IGNORECASE)
+    text = normalize_technical_terms(expand_acronym_context(expand_technical_shorthand(text)))
+    text = re.sub(r"\bОбмен журналами транзакций допускается\b",
+                  "Обмениваться журналами транзакций разрешено", text, flags=re.IGNORECASE)
     subjects = {"серверов": "серверы не работают", "оборудования": "оборудование не работает",
                 "насосов": "насосы не работают",
                 "системы": "система не работает"}
@@ -214,7 +222,7 @@ def preserve_inclusive_end_date(source, candidate):
     )
 
 
-def mask_long_identifiers(text, *, all_fields=False, technical_only=False):
+def mask_long_identifiers(text, *, all_fields=False, technical_only=False, keep_named=False):
     slots = {}
 
     def replace(match):
@@ -230,6 +238,8 @@ def mask_long_identifiers(text, *, all_fields=False, technical_only=False):
         parts = []
         offset = 0
         for item in reference_pattern.finditer(text):
+            if keep_named and item[0] in NAMED_ACRONYMS:
+                continue
             if technical_fields.fullmatch(item[0]) or (not technical_only and iban_pattern.fullmatch(item[0])):
                 parts.extend((text[offset:item.start()], replace(item)))
                 offset = item.end()
@@ -374,9 +384,11 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
         pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
     invalid = set()
-    for offset in range(0, len(pieces), 4):
-        batch = pieces[offset:offset + 4]
-        prepared = [mask_long_identifiers(expand_technical_shorthand(source), technical_only=True) for source in batch]
+    batch_size = 8 if torch is None else 4
+    for offset in range(0, len(pieces), batch_size):
+        batch = pieces[offset:offset + batch_size]
+        prepared = [mask_long_identifiers(expand_acronym_context(expand_technical_shorthand(source)),
+                                          technical_only=True, keep_named=True) for source in batch]
         decoded = generate_candidates(torch, tokenizer, model, [text for text, _ in prepared], retry=False)
         for source, result, (_, slots) in zip(batch, decoded, prepared, strict=True):
             result = restore_identifiers(result, slots)
@@ -412,9 +424,28 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
 
 
 def generate_candidates(torch, tokenizer, model, batch, *, retry):
+    if torch is None:
+        encoded = tokenizer(batch, verbose=False).input_ids
+        maximum = generation_limit(max(map(len, encoded)), retry)
+        results = model.translate_batch(
+            [tokenizer.convert_ids_to_tokens(ids) for ids in encoded],
+            beam_size=6 if retry else 4, num_hypotheses=3 if retry else 1,
+            repetition_penalty=1 if retry else 1.15, no_repeat_ngram_size=3,
+            max_input_length=0, max_decoding_length=maximum, return_end_token=True,
+            max_batch_size=8, min_decoding_length=0,
+        )
+        decoded = []
+        for result in results:
+            hypotheses = result.hypotheses
+            for tokens in hypotheses:
+                ids = tokenizer.convert_tokens_to_ids(tokens)
+                decoded.append(tokenizer.decode(ids, skip_special_tokens=True)
+                               if completed_sequence(ids, tokenizer.eos_token_id, maximum) else "")
+            decoded.extend([""] * ((3 if retry else 1) - len(hypotheses)))
+        return decoded
     inputs = tokenizer(batch, padding=True, return_tensors="pt", verbose=False)
     longest = int(inputs.attention_mask.sum(dim=1).max().item())
-    maximum = min(896, max(48, int(longest * (2.5 if retry else 2.2)) + 30))
+    maximum = generation_limit(longest, retry)
     options = {"num_beams": 6 if retry else 4, "num_return_sequences": 3 if retry else 1,
                "early_stopping": True, "no_repeat_ngram_size": 3, "max_new_tokens": maximum}
     if not retry:
@@ -427,6 +458,10 @@ def generate_candidates(torch, tokenizer, model, batch, *, retry):
     )]
 
 
+def generation_limit(longest, retry):
+    return min(896, max(48, int(longest * (2.5 if retry else 2.2)) + 30))
+
+
 def completed_sequence(token_ids, eos, maximum):
     return eos in token_ids and token_ids.index(eos) < maximum - 2
 
@@ -434,7 +469,7 @@ def completed_sequence(token_ids, eos, maximum):
 def finish_translation(source, result):
     if "№" in source:
         result = re.sub(r"\bN\s*(?=\d)", "№ ", result)
-    result = normalize_kazakh(result.strip())
+    result = normalize_kazakh(acronym_case(result.strip()))
     # Only recover initial capitalization where the source used it.
     if result and source[:1].isupper() and re.match(r"[а-яёәғқңөұүһі]", result):
         result = result[0].upper() + result[1:]
@@ -459,6 +494,6 @@ def retry_candidates(torch, tokenizer, model, flagged, translations, invalid):
                     invalid.discard(source)
                     break
             else:
-                if not broad_mask and protected_fields(source) != protected_fields(translations[source]):
+                if not broad_mask and (source in invalid or protected_fields(source) != protected_fields(translations[source])):
                     unresolved.append(source)
         flagged = unresolved
