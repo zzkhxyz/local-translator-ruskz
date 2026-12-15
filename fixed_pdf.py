@@ -19,6 +19,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from document_translation import MAX_CHARACTERS, MAX_PAGES, fixed_form_text, party_spellings
+from legal_forms import TABLE_LABELS
 from technical_text import fixed_technical_label, numbered_line, split_numbered_line, technical_fields, technical_term_issues
 from translation import number_pattern, protected_fields, translate_paragraphs
 
@@ -268,8 +269,7 @@ def translated_blocks(blocks, progress):
     for index, source in enumerate(originals):
         prefix, content = split_numbered_line(source)
         prefixes[index] = prefix
-        column_label = {"ПОКАЗАТЕЛЬ": "Көрсеткіш", "ЗНАЧЕНИЕ": "Мәні", "ЕДИНИЦА": "Бірлік"}
-        value = (fixed_form_text(content) or column_label.get(content.upper())
+        value = (fixed_form_text(content) or TABLE_LABELS.get(content.upper())
                  or fixed_technical_label(content, row_context=blocks[index].row_context))
         if value is not None:
             fixed[index] = value

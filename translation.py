@@ -8,7 +8,7 @@ from threading import Lock
 
 from fastapi import HTTPException
 from razdel import sentenize
-from legal_forms import fixed_legal_label
+from legal_forms import fixed_legal_label, normalize_bureaucratic_terms
 from technical_text import (
     NAMED_ACRONYMS, TECHNICAL_FIELDS, acronym_case, canonical_reference, expand_acronym_context,
     expand_technical_shorthand, fixed_technical_label, literal_fields, localize_reference, map_unprotected,
@@ -55,6 +55,8 @@ legal_terms = (
     (r"\bне позднее\b", r"кешіктір|кеш\s+емес|дейін|кешігуге\s+болмай"),
     (r"\bне ранее\b", r"ерте|бұрын\s+емес"),
     (r"\bне рассматривается\b", r"қаралмай|қарауға\s+жатпай"),
+    (r"\bне приостанавливает исполнение\b",
+     r"орында\w*[^.!?,;]{0,55}(?:тоқтатпай|тоқтата\s+тұрмай|тоқтата\s+тұруға\s+әкелмей)"),
     (r"\bне удаляйте\b", r"өшірме|жойма|жоюға\s+болмай|өшіруге\s+болмай"),
     (r"\bне (?:прикладывайте|прикрепляйте|добавляйте во вложение)\b", r"тіркеме|қоспа|қоса\s+берме"),
     (r"\bне перечисляйте\b", r"аударма|аударуға\s+болмай|аударуға\s+жол\s+берілмей"),
@@ -179,6 +181,12 @@ def missing_legal_terms(source, translation):
                and not re.search(equivalent, translation, re.IGNORECASE)]
     if re.search(r"\bштрафн\w+\s+санкци\w*", source, re.IGNORECASE) and re.search(r"\bайыппұл", translation, re.IGNORECASE):
         missing = [term for term in missing if not term.casefold().startswith("санкци")]
+    for limit in re.finditer(r"\bне\s+более\s+(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*\b)", source, re.IGNORECASE):
+        value = r"[.,]".join(map(re.escape, re.split(r"[.,]", limit[1])))
+        percent = rf"(?<![\d.,]){value}\s*(?:%|пайыз\w*)(?:[-‑–]\w+)?"
+        if not re.search(rf"{percent}\s+(?:аспай|аспауы|артық\s+емес)|(?:ең\s+көбі|көп\s+дегенде)\s+{percent}",
+                         translation, re.IGNORECASE):
+            missing.append(limit[0])
     dates = inclusive_range.search(source)
     if dates and re.search(
         rf"{re.escape(dates[1])}[^.,;:]{{0,35}}{re.escape(dates[2])}[^.,;:]{{0,25}}(?:дейін|аралығында)",
@@ -219,6 +227,7 @@ def clarify_ambiguous_terms(text):
                   lambda match: "если " + subjects[match[1].lower()], text, flags=re.IGNORECASE)
     text = re.sub(r"\bпри простое\b", "при остановке работы", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне перечисляйте\b", "не переводите", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bне приостанавливает исполнение\b", "не останавливает исполнение", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне прикладывайте договор\b", "не включайте договор в письмо", text, flags=re.IGNORECASE)
     text = re.sub(r"\bне добавляйте во вложение\b", "не прикрепляйте к письму", text, flags=re.IGNORECASE)
     text = re.sub(r"\bпока руководитель не согласует договор\b",
@@ -553,6 +562,7 @@ def finish_translation(source, result):
     if "№" in reference_pattern.sub(lambda match: canonical_reference(match[0]), source):
         result = map_prose(result, lambda text: re.sub(r"\bN\s*(?=\d)", "№ ", text))
     result = map_prose(normalize_kazakh(result.strip()), acronym_case, pattern=literal_fields)
+    result = normalize_bureaucratic_terms(source, result)
     if uppercase_heading(source):
         return map_prose(result, str.upper)
     # Only recover initial capitalization where the source used it.

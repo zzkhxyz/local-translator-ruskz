@@ -13,7 +13,7 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from docx_styles import replace_paragraph_text
-from legal_forms import LABELS, MONTHS, STYLE_WORDS, company_name, fixed_legal_label, localize_address, preserve_typography, request_header, request_item
+from legal_forms import LABELS, MONTHS, STYLE_WORDS, TABLE_LABELS, company_name, fixed_legal_label, localize_address, preserve_typography, request_header, request_item
 from translation import map_prose, missing_legal_terms, protected_fields, translate_paragraphs
 from technical_text import fixed_technical_label, literal_fields, localize_reference, numbered_line, split_numbered_line, technical_fields, technical_term_issues
 
@@ -245,7 +245,9 @@ def translate_document(extension, data, progress):
         row_context = ""
         if re.fullmatch(r"(?:\d+\s+)?лиц\.", content, re.IGNORECASE):
             row_context = " ".join(node.text or "" for node in editable[index]._p.xpath("ancestor::w:tr[1]//w:t"))
-        fixed = fixed or intro or fixed_form_text(content) or fixed_technical_label(content, row_context=row_context)
+        column_label = TABLE_LABELS.get(content.upper()) if editable[index]._p.xpath("ancestor::w:tc") else None
+        fixed = (fixed or intro or fixed_form_text(content) or column_label
+                 or fixed_technical_label(content, row_context=row_context))
         if fixed is not None:
             fixed_results[index] = fixed
         else:

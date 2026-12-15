@@ -8,6 +8,7 @@ ROLE = {"заказчик": "Тапсырыс беруші", "исполните
 LABELS = {"кому": "Кімге", "от": "Кімнен", "иин/бин": "ЖСН/БСН", "адрес": "Мекенжайы",
           "бин": "БСН", "иин": "ЖСН", "тел": "Тел.", "тел.": "Тел."}
 STYLE_WORDS = {**ROLE, **{f"{key}:": f"{value}:" for key, value in LABELS.items()}}
+TABLE_LABELS = {"ПОКАЗАТЕЛЬ": "Көрсеткіш", "ЗНАЧЕНИЕ": "Мәні", "ЕДИНИЦА": "Бірлік"}
 MONTHS = dict(zip(
     ("январь", "февраль", "март", "апрель", "май", "июнь",
      "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"),
@@ -18,6 +19,13 @@ MONTHS = dict(zip(
 
 
 def fixed_legal_label(text):
+    if re.fullmatch(r"договор о при[её]мке и расч[её]тах", text, re.IGNORECASE):
+        label = "Қабылдау және есеп айырысу туралы шарт"
+        return label.upper() if text.isupper() else label
+    if copies := re.fullmatch(r"в\s+(\d+)\s+экз\.?", text, re.IGNORECASE):
+        return f"{copies[1]} данада"
+    if clause := re.fullmatch(r"(?:п\.|пункт)\s*(\d+(?:\.\d+)*)(\.?)", text, re.IGNORECASE):
+        return f"{clause[1]}-тармақ{clause[2]}"
     if match := re.fullmatch(r"(покупатель|поставщик|заказчик|исполнитель|кредитор|должник)(:)", text, re.IGNORECASE):
         result = ROLE[match[1].casefold()]
         return (result.upper() if match[1].isupper() else result) + match[2]
@@ -31,6 +39,46 @@ def fixed_legal_label(text):
     if not re.search(r"[^\W\d_]", technical_fields.sub("", text)):
         return technical_fields.sub(lambda match: localize_reference(match[0]), text)
     return None
+
+
+def normalize_bureaucratic_terms(source, translated):
+    if (re.search(r"\bпоставщик\w*", source, re.IGNORECASE)
+            and not re.search(r"\b(?:перевозчик|экспедитор|доставщик)\w*", source, re.IGNORECASE)):
+        translated = map_unprotected(
+            translated, literal_fields,
+            lambda prose: re.sub(
+                r"\b[Жж]еткізуші",
+                lambda match: ROLE["поставщик"] if match[0][0].isupper() else ROLE["поставщик"].lower(),
+                prose,
+            ),
+        )
+    if re.search(rf"\bв\s+деле\s+{NUMBER_REFERENCE}", source, re.IGNORECASE):
+        translated = map_unprotected(
+            translated, literal_fields,
+            lambda prose: re.sub(rf"({NUMBER_REFERENCE})\s+істе\b", r"\1 ісінде", prose),
+        )
+    if (re.search(r"\bзаявител\w*", source, re.IGNORECASE)
+            and not re.search(r"\b(?:истец|истц\w+|жалобщик\w*)\b", source, re.IGNORECASE)):
+        translated = map_unprotected(
+            translated, literal_fields,
+            lambda prose: re.sub(
+                r"\b[Аа]рыз беруші",
+                lambda match: "Өтініш беруші" if match[0][0].isupper() else "өтініш беруші",
+                prose,
+            ),
+        )
+    if re.search(r"\bпереносит\s+рассмотрение\b", source, re.IGNORECASE):
+        translated = map_unprotected(
+            translated, literal_fields,
+            lambda prose: re.sub(r"(\bқарауды\b[^.!?;]{0,90})\bауыстырады\b", r"\1кейінге қалдырады", prose),
+        )
+    if re.search(r"\bнерабочих\s+праздничных\s+дней\b", source, re.IGNORECASE):
+        translated = map_unprotected(
+            translated, literal_fields,
+            lambda prose: prose.replace("жұмыс істемейтін мереке күндері",
+                                        "жұмыс күніне жатпайтын мереке күндері"),
+        )
+    return translated
 
 
 def localize_address(value):
