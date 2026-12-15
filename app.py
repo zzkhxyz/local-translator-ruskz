@@ -10,18 +10,29 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from document_translation import MAX_FILE, translate_document
-from fixed_pdf import translate_fixed_pdf
 from translation import load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
 
 app = FastAPI(title="Russian–Kazakh Translator")
 job = Lock()
+last_activity = monotonic()
 documents = {}
 docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 class TranslationRequest(BaseModel):
     text: str = Field(min_length=1, max_length=60_000)
+
+
+@app.middleware("http")
+async def track_activity(request, call_next):
+    global last_activity
+    if request.url.path == "/health" and request.query_params.get("activate") != "1":
+        return await call_next(request)
+    last_activity = monotonic()
+    try:
+        return await call_next(request)
+    finally:
+        last_activity = monotonic()
 
 
 @app.get("/", include_in_schema=False)
@@ -33,7 +44,8 @@ def home():
 def health():
     ct2 = os.environ.get("TRANSLATOR_CT2_MODEL")
     present = (Path(ct2) / "model.bin").is_file() if ct2 else (model_path / "model.safetensors").is_file()
-    return {"model_files_present": present, "backend": "ctranslate2" if ct2 else "pytorch",
+    return {"service": "local-translator-ruskz",
+            "model_files_present": present, "backend": "ctranslate2" if ct2 else "pytorch",
             "model_loaded": bool(load_engine.cache_info().currsize)}
 
 
@@ -61,16 +73,21 @@ def translate(request: TranslationRequest):
 
 
 def process_document(record, extension, data, layout):
+    global last_activity
     started = perf_counter()
     try:
         def progress(done, total):
             record.update(completed=done, total=total)
 
         if layout == "fixed":
+            from fixed_pdf import translate_fixed_pdf
+
             output, layout_warnings, shrunk = translate_fixed_pdf(data, progress)
             warnings, skipped, terminology_warnings = [], 0, []
             record.update(format="pdf", layout_warnings=layout_warnings, shrunk_blocks=shrunk)
         else:
+            from document_translation import translate_document
+
             output, warnings, skipped, terminology_warnings = translate_document(extension, data, progress)
             record.update(format="docx")
         record.update(result=output, numeric_warnings=warnings, skipped=skipped,
@@ -83,12 +100,14 @@ def process_document(record, extension, data, layout):
         logging.getLogger(__name__).exception("Document translation failed")
         record.update(status="error", detail="Не удалось обработать документ.")
     finally:
-        record["finished_at"] = monotonic()
+        last_activity = record["finished_at"] = monotonic()
         job.release()
 
 
 @app.post("/v1/documents", status_code=202)
 def submit_document(file: UploadFile, layout: Annotated[Literal["editable", "fixed"], Form()] = "editable"):
+    from document_translation import MAX_FILE
+
     extension = Path(file.filename or "").suffix.lower()
     if extension not in {".docx", ".pdf"}:
         raise HTTPException(415, "Выберите DOCX или PDF.")

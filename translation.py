@@ -1,9 +1,10 @@
-from collections import Counter
+from collections import Counter, OrderedDict
 from functools import lru_cache
 import json
 import os
 from pathlib import Path
 import re
+from threading import Lock
 
 from fastapi import HTTPException
 from razdel import sentenize
@@ -16,6 +17,8 @@ from technical_text import (
 )
 
 model_path = Path(os.environ.get("TRANSLATOR_MODEL", Path(__file__).with_name("model")))
+engine_load_lock = Lock()
+phrase_cache = OrderedDict()
 number_pattern = re.compile(
     r"(?<!\d)[+−-]?(?:\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?"
     r"|\d+(?:[./:,]\d+)*)"
@@ -85,6 +88,8 @@ def _normalize_prose(text):
 
 @lru_cache(maxsize=1)
 def load_engine():
+    phrase_cache.clear()
+    threads = runtime_limit("TRANSLATOR_THREADS", 2, 8)
     ct2_path = os.environ.get("TRANSLATOR_CT2_MODEL")
     if ct2_path:
         if os.environ.get("TRANSLATOR_ADAPTER"):
@@ -93,14 +98,14 @@ def load_engine():
         from transformers import AutoTokenizer
 
         tokenizer = AutoTokenizer.from_pretrained(ct2_path, local_files_only=True)
-        engine = ctranslate2.Translator(ct2_path, device="cpu", compute_type="default", intra_threads=2)
+        engine = ctranslate2.Translator(ct2_path, device="cpu", compute_type="default", intra_threads=threads)
         return None, tokenizer, engine
     if not (model_path / "model.safetensors").is_file():
         raise HTTPException(503, "Файлы модели не найдены.")
     import torch
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-    torch.set_num_threads(2)
+    torch.set_num_threads(threads)
     tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
     model = AutoModelForSeq2SeqLM.from_pretrained(
         model_path, local_files_only=True, use_safetensors=True,
@@ -114,6 +119,19 @@ def load_engine():
         model = PeftModel.from_pretrained(model, adapter_path, local_files_only=True)
         model = model.merge_and_unload()
     return torch, tokenizer, model.eval()
+
+
+def runtime_limit(name, default, limit, *, minimum=1):
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return min(limit, max(minimum, value))
+
+
+def ready_engine():
+    with engine_load_lock:
+        return load_engine()
 
 
 def numeric_fields(text):
@@ -388,7 +406,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
             pending.append(text)
     if not pending:
         return [translations.get(text, text) for text in paragraphs]
-    torch, tokenizer, model = load_engine()
+    torch, tokenizer, model = ready_engine()
     prefixes = {text: split_numbered_line(text) for text in pending} if sentencewise else {}
     pieces_by_paragraph = {
         text: [piece for sentence in (split_sentences(prefixes[text][1]) if sentencewise else [text])
@@ -409,9 +427,16 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                 translations[piece] = (f"{page_number[2]} беттің {page_number[1]}-беті"
                                        if page_number[2] else f"{page_number[1]}-бет")
         pieces = [piece for piece in pieces if piece not in translations]
+    cache_size = runtime_limit("TRANSLATOR_CACHE_SIZE", 0, 8192, minimum=0) if sentencewise else 0
+    if cache_size:
+        for piece in pieces:
+            if piece in phrase_cache:
+                translations[piece] = phrase_cache[piece]
+                phrase_cache.move_to_end(piece)
+        pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
     invalid = set()
-    batch_size = 8 if torch is None else 4
+    batch_size = runtime_limit("TRANSLATOR_BATCH_SIZE", 8 if torch is None else 4, 16)
     for offset in range(0, len(pieces), batch_size):
         batch = pieces[offset:offset + batch_size]
         prepared = [mask_long_identifiers(model_prose(source),
@@ -428,6 +453,15 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                        protected_fields(source) != protected_fields(translations[source])
                        or quality_issues(source, translations[source])]
             retry_candidates(torch, tokenizer, model, flagged, translations, invalid)
+            if cache_size:
+                for source in batch:
+                    result = translations[source]
+                    if (len(source) + len(result) <= 4096 and source not in invalid
+                            and result != source and protected_fields(source) == protected_fields(result)
+                            and not quality_issues(source, result)):
+                        phrase_cache[source] = result
+                while len(phrase_cache) > cache_size:
+                    phrase_cache.popitem(last=False)
         progress(min(offset + len(batch), len(pieces)), len(pieces))
     outputs = []
     for index, text in enumerate(paragraphs):
