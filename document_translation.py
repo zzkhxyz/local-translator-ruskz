@@ -15,11 +15,11 @@ from pypdf.errors import PdfReadError
 from docx_styles import replace_paragraph_text
 from legal_forms import LABELS, MONTHS, STYLE_WORDS, company_name, localize_address, preserve_typography, request_header, request_item
 from translation import missing_legal_terms, protected_fields, translate_paragraphs
+from technical_text import fixed_technical_label, numbered_line, split_numbered_line, technical_term_issues
 
 MAX_FILE = 10 * 1024 * 1024
 MAX_CHARACTERS = 60_000
 MAX_PAGES = 40
-list_item = re.compile(r"^(\d+[.)]|\d{1,2}(?:\.\d{1,2})+[.)]?)\s+(\S.*)$")
 party_line = re.compile(r"^(?:ИП|ТОО|АО|ООО|ЖШС|АҚ)\s+[^.!?]+$")
 label_pattern = re.compile(r"^(Кому|От|ИИН/БИН|БИН|ИИН|Адрес|Тел\.?):\s*(.+)$", re.IGNORECASE)
 column_gap = re.compile(r"[ \t]{3,}")
@@ -112,7 +112,7 @@ def pdf_blocks(text):
             if current and re.search(r"\b[A-Z0-9]+(?:-[A-Z0-9]+)+-$", current[-1]) and re.match(r"^[A-Z0-9]", line):
                 current[-1] += line
                 continue
-            if current and (standalone or list_item.match(line)):
+            if current and (standalone or numbered_line.match(line)):
                 yield " ".join(current)
                 current = []
             if standalone:
@@ -218,16 +218,19 @@ def translate_document(extension, data, progress):
     request_list = False
     request_indexes = []
     for index, source in enumerate(originals):
-        item = list_item.fullmatch(source.strip())
-        prefixes.append(f"{item[1]} " if item else "")
-        content = item[2] if item else source.strip()
+        prefix, content = split_numbered_line(source)
+        prefixes.append(prefix)
+        content = content.strip()
         intro = request_header(content)
-        if not item:
+        if not prefix:
             request_list = intro is not None
-        fixed = request_item(content) if item and request_list else None
+        fixed = request_item(content) if prefix and request_list else None
         if fixed is not None:
             request_indexes.append(index)
-        fixed = fixed or intro or fixed_form_text(content)
+        row_context = ""
+        if re.fullmatch(r"(?:\d+\s+)?лиц\.", content, re.IGNORECASE):
+            row_context = " ".join(node.text or "" for node in editable[index]._p.xpath("ancestor::w:tr[1]//w:t"))
+        fixed = fixed or intro or fixed_form_text(content) or fixed_technical_label(content, row_context=row_context)
         if fixed is not None:
             fixed_results[index] = fixed
         else:
@@ -256,6 +259,7 @@ def translate_document(extension, data, progress):
     terminology_warnings = []
     for index, (paragraph, source, result) in enumerate(zip(editable, originals, translated, strict=True), 1):
         changed, missing = reviews.get(index - 1, (False, []))
+        missing = list(dict.fromkeys([*missing, *technical_term_issues(split_numbered_line(source)[1], result)]))
         if source == result and not changed and not missing:
             continue
         runs = [run for run in paragraph.runs if run.text]

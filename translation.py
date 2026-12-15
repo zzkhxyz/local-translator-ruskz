@@ -7,6 +7,10 @@ import re
 
 from fastapi import HTTPException
 from razdel import sentenize
+from technical_text import (
+    TECHNICAL_FIELDS, expand_technical_shorthand, fixed_technical_label, protect_abbreviation_dots,
+    phone_extension, split_numbered_line, technical_fields, technical_term_issues,
+)
 
 model_path = Path(os.environ.get("TRANSLATOR_MODEL", Path(__file__).with_name("model")))
 number_pattern = re.compile(
@@ -16,6 +20,7 @@ number_pattern = re.compile(
 reference_pattern = re.compile(
     r"https?://[^\s<>«»()]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"
     r"|(?<![\w-])(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)[A-Z\d]+(?:-[A-Z\d]+)*(?!\w)"
+    rf"|{TECHNICAL_FIELDS}"
 )
 iban_pattern = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?!\w)")
 inclusive_range = re.compile(
@@ -57,6 +62,8 @@ legal_terms = (
 
 
 def normalize_kazakh(text):
+    # Normalize the number sign before parsing protected references.
+    text = re.sub(r"\b(?:No|NO|Nº|N°)[ \u00a0]*(?=\d)", "№ ", text)
     parts = []
     offset = 0
     for match in reference_pattern.finditer(text):
@@ -106,12 +113,17 @@ def numeric_fields(text):
 
 
 def protected_fields(text):
-    references = [match[0].rstrip(".,;:!?") for match in reference_pattern.finditer(text)]
+    references = []
+    for match in reference_pattern.finditer(text):
+        value = match[0].rstrip(".,;:!?")
+        if phone_extension.fullmatch(value):
+            value = value.replace("қос.", "доб.")
+        references.append(re.sub(r"\s+", "", value))
     return numeric_fields(reference_pattern.sub(" ", text)) + Counter(references)
 
 
 def quality_issues(source, result):
-    notes = missing_legal_terms(source, result)
+    notes = missing_legal_terms(source, result) + technical_term_issues(source, result)
     source_letters = sum(char.isalpha() for char in source)
     if source_letters >= 20 and not .4 <= len(result.strip()) / len(source.strip()) <= 2.2:
         notes.append("подозрительная длина")
@@ -125,6 +137,8 @@ def quality_issues(source, result):
         notes.append("неожиданная латиница")
     if source_letters >= 12 and re.search(r"[А-Яа-яЁё]", source) and source.casefold() == result.casefold():
         notes.append("фрагмент остался без перевода")
+    if any(source.count(a) == source.count(b) and result.count(a) != result.count(b) for a, b in ("()", "[]", "«»")):
+        notes.append("незакрытые скобки или кавычки")
     return notes
 
 
@@ -164,6 +178,12 @@ def missing_legal_terms(source, translation):
 
 
 def clarify_ambiguous_terms(text):
+    text = expand_technical_shorthand(text)
+    log_cases = {"логи": "журналы", "логов": "журналов", "логам": "журналам",
+                 "логами": "журналами", "логах": "журналах"}
+    text = re.sub(r"\bтранзакционн\w+\s+(логи|логов|логам|логами|логах)\b",
+                  lambda match: log_cases[match[1].casefold()] + " транзакций", text, flags=re.IGNORECASE)
+    text = re.sub(r"\bпредиктивн(?=\w+\s+аналити)", "прогнозн", text, flags=re.IGNORECASE)
     subjects = {"серверов": "серверы не работают", "оборудования": "оборудование не работает",
                 "насосов": "насосы не работают",
                 "системы": "система не работает"}
@@ -194,18 +214,26 @@ def preserve_inclusive_end_date(source, candidate):
     )
 
 
-def mask_long_identifiers(text, *, all_fields=False):
+def mask_long_identifiers(text, *, all_fields=False, technical_only=False):
     slots = {}
 
     def replace(match):
         number = 731 + len(slots)
         while str(number) in text or str(number) in slots:
             number += 1
-        slots[str(number)] = match[0]
+        value = match[0]
+        slots[str(number)] = value.replace("доб.", "қос.") if phone_extension.fullmatch(value) else value
         return str(number)
 
     if not all_fields:
-        return iban_pattern.sub(replace, text), slots
+        # Do not replace substrings inside URLs or email addresses.
+        parts = []
+        offset = 0
+        for item in reference_pattern.finditer(text):
+            if technical_fields.fullmatch(item[0]) or (not technical_only and iban_pattern.fullmatch(item[0])):
+                parts.extend((text[offset:item.start()], replace(item)))
+                offset = item.end()
+        return "".join([*parts, text[offset:]]), slots
     matches = list(reference_pattern.finditer(text))
     matches.extend(item for item in number_pattern.finditer(text)
                    if not any(ref.start() < item.end() and item.start() < ref.end() for ref in matches))
@@ -221,7 +249,8 @@ def restore_identifiers(text, slots):
     if slots and list(re.findall(rf"(?<!\w)(?:{'|'.join(slots)})(?!\w)", text)) != list(slots):
         return ""
     for slot, original in slots.items():
-        text, count = re.subn(rf"(?<!\w){slot}(?!\w)", lambda _: original, text)
+        sign = r"(?:№\s*)?" if original.startswith("№") else ""
+        text, count = re.subn(rf"(?<!\w){sign}{slot}(?!\w)", lambda _: original, text)
         if count != 1:
             return ""
     return text
@@ -271,8 +300,9 @@ def fixed_attachment_instruction(text):
 def split_sentences(text):
     text = re.sub(r"\u00ad\s*", "", text)
     result = []
-    for boundary in sentenize(text):
-        result.extend(part.strip() for part in date_sentence_boundary.split(boundary.text) if part.strip())
+    for boundary in sentenize(protect_abbreviation_dots(text)):
+        result.extend(part.strip() for part in date_sentence_boundary.split(boundary.text.replace("\ue000", "."))
+                      if part.strip())
     return result
 
 
@@ -322,8 +352,9 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     if not pending:
         return [approved.get(text.strip(), text) for text in paragraphs]
     torch, tokenizer, model = load_engine()
+    prefixes = {text: split_numbered_line(text) for text in pending} if sentencewise else {}
     pieces_by_paragraph = {
-        text: [piece for sentence in (split_sentences(text) if sentencewise else [text])
+        text: [piece for sentence in (split_sentences(prefixes[text][1]) if sentencewise else [text])
                for piece in split_long_paragraph(sentence, tokenizer)]
         for text in pending
     }
@@ -331,7 +362,8 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     pieces = list(dict.fromkeys(piece for group in pieces_by_paragraph.values() for piece in group))
     if sentencewise:
         for piece in pieces:
-            fixed = approved.get(piece.strip()) or fixed_payment_instruction(piece) or fixed_attachment_instruction(piece)
+            fixed = (approved.get(piece.strip()) or fixed_payment_instruction(piece)
+                     or fixed_attachment_instruction(piece) or fixed_technical_label(piece))
             if fixed is not None:
                 translations[piece] = fixed
             elif not re.search(r"[А-Яа-яЁё]{2}", piece):
@@ -344,8 +376,10 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     invalid = set()
     for offset in range(0, len(pieces), 4):
         batch = pieces[offset:offset + 4]
-        decoded = generate_candidates(torch, tokenizer, model, batch, retry=False)
-        for source, result in zip(batch, decoded, strict=True):
+        prepared = [mask_long_identifiers(expand_technical_shorthand(source), technical_only=True) for source in batch]
+        decoded = generate_candidates(torch, tokenizer, model, [text for text, _ in prepared], retry=False)
+        for source, result, (_, slots) in zip(batch, decoded, prepared, strict=True):
+            result = restore_identifiers(result, slots)
             if not result:
                 invalid.add(source)
             translations[source] = finish_translation(source, result) if result else source
@@ -361,7 +395,8 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
         if pieces_for_text is None:
             outputs.append(approved.get(text.strip(), text))
             continue
-        outputs.append(" ".join(translations[piece] for piece in pieces_for_text))
+        prefix = prefixes[text][0] if sentencewise else ""
+        outputs.append(prefix + " ".join(translations[piece] for piece in pieces_for_text))
         if review is not None:
             fields_changed = any(
                 protected_fields(piece) != protected_fields(translations[piece]) for piece in pieces_for_text
@@ -379,7 +414,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
 def generate_candidates(torch, tokenizer, model, batch, *, retry):
     inputs = tokenizer(batch, padding=True, return_tensors="pt", verbose=False)
     longest = int(inputs.attention_mask.sum(dim=1).max().item())
-    maximum = min(512, max(28, int(longest * (2.2 if retry else 1.6)) + 14))
+    maximum = min(896, max(48, int(longest * (2.5 if retry else 2.2)) + 30))
     options = {"num_beams": 6 if retry else 4, "num_return_sequences": 3 if retry else 1,
                "early_stopping": True, "no_repeat_ngram_size": 3, "max_new_tokens": maximum}
     if not retry:
@@ -387,12 +422,18 @@ def generate_candidates(torch, tokenizer, model, batch, *, retry):
     with torch.inference_mode():
         tokens = model.generate(**inputs, **options)
     eos = tokenizer.eos_token_id
-    return [text if eos in token_ids else "" for token_ids, text in zip(
+    return [text if completed_sequence(token_ids, eos, maximum) else "" for token_ids, text in zip(
         tokens.tolist(), tokenizer.batch_decode(tokens, skip_special_tokens=True), strict=True,
     )]
 
 
+def completed_sequence(token_ids, eos, maximum):
+    return eos in token_ids and token_ids.index(eos) < maximum - 2
+
+
 def finish_translation(source, result):
+    if "№" in source:
+        result = re.sub(r"\bN\s*(?=\d)", "№ ", result)
     result = normalize_kazakh(result.strip())
     # Only recover initial capitalization where the source used it.
     if result and source[:1].isupper() and re.match(r"[а-яёәғқңөұүһі]", result):

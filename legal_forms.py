@@ -70,6 +70,13 @@ def request_item(text):
 
 
 def preserve_typography(source, translated):
+    defined_terms = {**ROLE, "договор": "Шарт", "соглашение": "Келісім"}
+    for match in re.finditer(r"\(далее\s*[-–—]\s*([А-Яа-яЁё]+)\)", source, re.IGNORECASE):
+        if term := defined_terms.get(match[1].casefold()):
+            translated = re.sub(
+                rf"\([^()\n]{{0,26}}?[-–—]\s*{re.escape(term)}\)",
+                f"(бұдан әрі — {term})", translated, count=1, flags=re.IGNORECASE,
+            )
     if re.search(r"\bзакрывающ\w+\s+документ\w*", source, re.IGNORECASE):
         translated = re.sub(r"\bжабатын(?=\s+құжат)", "есеп айырысу", translated, flags=re.IGNORECASE)
     if " — " in source:

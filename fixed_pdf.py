@@ -17,7 +17,8 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
-from document_translation import MAX_CHARACTERS, MAX_PAGES, fixed_form_text, list_item, party_spellings
+from document_translation import MAX_CHARACTERS, MAX_PAGES, fixed_form_text, party_spellings
+from technical_text import fixed_technical_label, numbered_line, split_numbered_line, technical_fields, technical_term_issues
 from translation import number_pattern, protected_fields, translate_paragraphs
 
 
@@ -31,6 +32,8 @@ class Block:
     color: tuple
     baselines: list[float]
     emphasis: list[tuple[str, str, tuple]]
+    row_context: str = ""
+    available_right: float | None = None
 
 
 def char_style(char):
@@ -63,14 +66,34 @@ def source_blocks(page):
                 and 0 < previous.baselines[-1] - baseline < size * 1.65
                 and previous.right - previous.left > page.width * .4
                 and not previous.text.endswith((".", "!", "?", ":"))
-                and not list_item.match(text) and fixed_form_text(text) is None):
+                and not numbered_line.match(text) and fixed_form_text(text) is None):
             previous.text += " " + text
             previous.right = max(previous.right, current.right)
             previous.baselines.append(baseline)
             previous.emphasis.extend(current.emphasis)
         else:
             blocks.append(current)
+    for block in blocks:
+        if re.fullmatch(r"(?:\d+\s+)?лиц\.", block.text, re.IGNORECASE):
+            block.row_context = " ".join(other.text for other in blocks
+                                         if abs(other.baselines[0] - block.baselines[0]) < 2)
+        block.available_right = cell_right_edge(page, block, blocks)
     return blocks
+
+
+def cell_right_edge(page, block, blocks):
+    baseline = block.baselines[0]
+    cells = [rect for rect in page.rects if rect["height"] <= block.size * 5
+             and rect["x0"] <= block.left <= block.right <= rect["x1"] + .1
+             and rect["y0"] <= baseline <= rect["y1"]]
+    if not cells:
+        return block.right
+    cell = min(cells, key=lambda rect: (rect["width"], rect["height"]))
+    edge = cell["x1"] - max(2, min(12, block.left - cell["x0"]))
+    for other in blocks:
+        if abs(baseline - other.baselines[0]) < 2 and other.left > block.right:
+            edge = min(edge, other.left - 2)
+    return max(block.right, edge)
 
 
 FONT_GROUPS = {
@@ -142,7 +165,8 @@ def locate_emphasis(text, emphasis, translated_phrases):
 
 
 def fit_text(text, font, size, width, line_count, color=(0,), emphasis=()):
-    text = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), text.strip())
+    text = technical_fields.sub(lambda match: match[0].replace(" ", "\u00a0"), text.strip())
+    text = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), text)
     words = []
     for match in re.finditer(r"[^ \t\r\n]+", text):
         style = next(((face, fill) for start, end, face, fill in emphasis
@@ -177,11 +201,12 @@ def translated_blocks(blocks, progress):
     pending = []
     prefixes = {}
     for index, source in enumerate(originals):
-        item = list_item.fullmatch(source)
-        content = item[2] if item else source
-        prefixes[index] = f"{item[1]} " if item else ""
+        prefix, content = split_numbered_line(source)
+        prefixes[index] = prefix
         column_label = {"ПОКАЗАТЕЛЬ": "Көрсеткіш", "ЗНАЧЕНИЕ": "Мәні", "ЕДИНИЦА": "Бірлік"}
-        if (value := fixed_form_text(content) or column_label.get(content.upper())) is not None:
+        value = (fixed_form_text(content) or column_label.get(content.upper())
+                 or fixed_technical_label(content, row_context=blocks[index].row_context))
+        if value is not None:
             fixed[index] = value
         else:
             pending.append((index, content))
@@ -248,6 +273,7 @@ def translate_fixed_pdf(data, progress):
             result = translated[index]
             identifier = index + 1
             changed, terms = reviews.get(index, (False, []))
+            terms = list(dict.fromkeys([*terms, *technical_term_issues(split_numbered_line(block.text)[1], result)]))
             index += 1
             if terms:
                 warnings.append({"page": number, "block": identifier, "reason": "terminology"})
@@ -258,12 +284,13 @@ def translate_fixed_pdf(data, progress):
             spans, unresolved = locate_emphasis(result, block.emphasis, phrase_translations if result != block.text else {})
             if fallback or unresolved:
                 warnings.append({"page": number, "block": identifier, "reason": "font"})
-            fitted = fit_text(result, font, block.size, block.right - block.left + .15,
+            width_limit = (block.available_right or block.right) - block.left + .15
+            fitted = fit_text(result, font, block.size, width_limit,
                               len(block.baselines), block.color, spans)
             if fitted is None:
                 warnings.append({"page": number, "block": identifier, "reason": "overflow"})
                 spans, _ = locate_emphasis(block.text, block.emphasis, {})
-                fitted = fit_text(block.text, font, block.size, block.right - block.left + .15,
+                fitted = fit_text(block.text, font, block.size, width_limit,
                                   len(block.baselines), block.color, spans)
             if fitted is None:
                 raise HTTPException(422, f"Страница {number}, блок {identifier}: не удалось вписать даже исходный текст.")

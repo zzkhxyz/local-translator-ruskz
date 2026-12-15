@@ -42,7 +42,7 @@ def translate(request: TranslationRequest):
         raise HTTPException(429, "Выполняется другой перевод. Попробуйте чуть позже.")
     started = perf_counter()
     try:
-        parts = re.split(r"(\r\n|\n|\r)", request.text.strip())
+        parts = re.split(r"(\r\n|\n|\r)", request.text)
         reviews = {}
         result = translate_paragraphs(parts, sentencewise=True, review=reviews)
         return {"translation": "".join(result),
