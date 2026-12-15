@@ -255,12 +255,12 @@ def translate_document(extension, data, progress):
     warnings = []
     terminology_warnings = []
     for index, (paragraph, source, result) in enumerate(zip(editable, originals, translated, strict=True), 1):
-        if source == result:
+        changed, missing = reviews.get(index - 1, (False, []))
+        if source == result and not changed and not missing:
             continue
         runs = [run for run in paragraph.runs if run.text]
         if not runs:
             continue
-        changed, missing = reviews.get(index - 1, (False, []))
         if changed or protected_fields(source) != protected_fields(result):
             warnings.append(index)
             if paragraph.part == document.part:
@@ -269,7 +269,7 @@ def translate_document(extension, data, progress):
                     author="Проверка перевода", initials="ПП",
                 )
             continue
-        uncertain_style = replace_paragraph_text(paragraph, result, STYLE_WORDS)
+        uncertain_style = source != result and replace_paragraph_text(paragraph, result, STYLE_WORDS)
         anchor = next((run for run in paragraph.runs if run.text), runs[0])
         if uncertain_style and paragraph.part == document.part:
             document.add_comment(
@@ -281,7 +281,7 @@ def translate_document(extension, data, progress):
             terminology_warnings.append(index)
             if paragraph.part == document.part:
                 document.add_comment(
-                    anchor, text=f"Проверьте перевод терминов: {', '.join(missing)}. Исходный текст: {source}",
+                    anchor, text=f"Проверьте перевод: {', '.join(missing)}. Исходный текст: {source}",
                     author="Проверка перевода", initials="ПП",
                 )
     output = BytesIO()

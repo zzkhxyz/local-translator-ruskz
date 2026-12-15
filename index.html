@@ -131,11 +131,11 @@
           documentDownload.hidden = false;
           documentStatus.textContent = 'Черновик готов за ' + (state.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
             + (state.numeric_warnings.length ? ' Оставлен исходный текст из-за расхождений в числах, ссылках или реквизитах. Фрагменты: ' + state.numeric_warnings.join(', ') + '.' : '')
-            + (state.terminology_warnings.length ? ' Проверьте термины во фрагментах: ' + state.terminology_warnings.join(', ') + '.' : '')
+            + (state.terminology_warnings.length ? ' Проверьте перевод во фрагментах: ' + state.terminology_warnings.join(', ') + '.' : '')
             + (state.shrunk_blocks ? ' Уменьшен шрифт в блоках: ' + state.shrunk_blocks + '.' : '')
             + (state.layout_warnings?.length ? ' Проверьте блоки PDF (страница/блок): '
               + state.layout_warnings.map(item => item.page + '/' + item.block + ' (' +
-                {font: 'шрифт', terminology: 'термины', fields: 'реквизиты', overflow: 'не помещается'}[item.reason] + ')').join(', ') + '.' : '')
+                {font: 'шрифт', terminology: 'смысл или текст', fields: 'реквизиты', overflow: 'не помещается'}[item.reason] + ')').join(', ') + '.' : '')
             + (state.skipped ? ' Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.' : '');
           break;
         }

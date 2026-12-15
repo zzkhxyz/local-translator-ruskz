@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 from fastapi import HTTPException
+from razdel import sentenize
 
 model_path = Path(os.environ.get("TRANSLATOR_MODEL", Path(__file__).with_name("model")))
 number_pattern = re.compile(
@@ -20,7 +21,14 @@ iban_pattern = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?!\w)")
 inclusive_range = re.compile(
     r"\bне ранее (\d{2}\.\d{2}\.\d{4}) и не позднее (\d{2}\.\d{2}\.\d{4})", re.IGNORECASE
 )
-sentence_boundary = re.compile(r"(?<=[.!?…])\s+(?=[А-ЯЁA-Z«])")
+date_sentence_boundary = re.compile(
+    r"(?<=г\.)\s+(?=(?:Ответ|Срок|Письмо|Согласно|Если|Документы|При|После|Отправьте)\b)"
+)
+latin_word = re.compile(r"\b[A-Za-z]{3,}\b")
+mixed_script_word = re.compile(
+    r"\b(?=[^\W\d_]*[A-Za-z])(?=[^\W\d_]*[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі])[^\W\d_]+\b"
+)
+repeat_phrase = re.compile(r"(?<!\w)(\w+\s+\w+\s+\w+)(?:\s+\1){2,}\b", re.IGNORECASE)
 mixed_word = re.compile(r"\b[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІіIi]+\b")
 legal_terms = (
     (r"\bзадолженност\w*", r"берешек|берешег|қарыз|борыш"),
@@ -102,6 +110,24 @@ def protected_fields(text):
     return numeric_fields(reference_pattern.sub(" ", text)) + Counter(references)
 
 
+def quality_issues(source, result):
+    notes = missing_legal_terms(source, result)
+    source_letters = sum(char.isalpha() for char in source)
+    if source_letters >= 20 and not .4 <= len(result.strip()) / len(source.strip()) <= 2.2:
+        notes.append("подозрительная длина")
+    if repeat_phrase.search(result) and not repeat_phrase.search(source):
+        notes.append("повтор фразы")
+    expected = {word.casefold() for word in latin_word.findall(reference_pattern.sub(" ", source))}
+    actual = {word.casefold() for word in latin_word.findall(reference_pattern.sub(" ", result))}
+    source_mixed = {word.casefold() for word in mixed_script_word.findall(reference_pattern.sub(" ", source))}
+    result_mixed = {word.casefold() for word in mixed_script_word.findall(reference_pattern.sub(" ", result))}
+    if actual - expected or result_mixed - source_mixed:
+        notes.append("неожиданная латиница")
+    if source_letters >= 12 and re.search(r"[А-Яа-яЁё]", source) and source.casefold() == result.casefold():
+        notes.append("фрагмент остался без перевода")
+    return notes
+
+
 def missing_legal_terms(source, translation):
     missing = [match.group() for pattern, equivalent in legal_terms
                if (match := re.search(pattern, source, re.IGNORECASE))
@@ -122,7 +148,7 @@ def missing_legal_terms(source, translation):
         if not re.search(rf"{duration}[^.,;:]{{0,55}}(?:{condition})", translation, re.IGNORECASE):
             missing.append(downtime[0])
     if re.search(r"\b(?:уплачивает|начисляется)\b[^.!?]*\bза день\b", source, re.IGNORECASE):
-        if (not re.search(r"әр\s*күн|әрбір\s+(?:күнтізбелік\s+)?күн|күн\s+сайын", translation, re.IGNORECASE)
+        if (not re.search(r"әр\s*күн|әрбір\s+(?:(?:күнтізбелік|кешіккен)\s+)?күн|күн\s+сайын", translation, re.IGNORECASE)
                 or re.search(r"\bбір\s+күн\s+бұрын\b", translation, re.IGNORECASE)):
             missing.append("за день")
     if (re.search(r"\bдоговор\w*", source, re.IGNORECASE)
@@ -168,7 +194,7 @@ def preserve_inclusive_end_date(source, candidate):
     )
 
 
-def mask_long_identifiers(text):
+def mask_long_identifiers(text, *, all_fields=False):
     slots = {}
 
     def replace(match):
@@ -178,10 +204,22 @@ def mask_long_identifiers(text):
         slots[str(number)] = match[0]
         return str(number)
 
-    return iban_pattern.sub(replace, text), slots
+    if not all_fields:
+        return iban_pattern.sub(replace, text), slots
+    matches = list(reference_pattern.finditer(text))
+    matches.extend(item for item in number_pattern.finditer(text)
+                   if not any(ref.start() < item.end() and item.start() < ref.end() for ref in matches))
+    parts = []
+    offset = 0
+    for item in sorted(matches, key=lambda word: word.start()):
+        parts.extend((text[offset:item.start()], replace(item)))
+        offset = item.end()
+    return "".join([*parts, text[offset:]]), slots
 
 
 def restore_identifiers(text, slots):
+    if slots and list(re.findall(rf"(?<!\w)(?:{'|'.join(slots)})(?!\w)", text)) != list(slots):
+        return ""
     for slot, original in slots.items():
         text, count = re.subn(rf"(?<!\w){slot}(?!\w)", lambda _: original, text)
         if count != 1:
@@ -200,7 +238,8 @@ def fixed_payment_instruction(text):
     penalty = re.fullmatch(
         r"(При просрочке оплаты|При просрочке поставки|За просрочку)\s+"
         r"(исполнитель|подрядчик|поставщик|покупатель|заказчик)\s+уплачивает\s+"
-        r"(\d+(?:[,.]\d+)?)\s*%\s*(суммы|цены)\s+за день(\.?)", text, re.IGNORECASE,
+        r"(\d+(?:[,.]\d+)?)\s*%\s*(суммы|цены|стоимости просроченной партии)"
+        r"\s+за день(\.?)", text, re.IGNORECASE,
     )
     if penalty:
         context = {"при просрочке оплаты": "Төлем мерзімі өткен жағдайда",
@@ -208,8 +247,9 @@ def fixed_payment_instruction(text):
                    "за просрочку": "Мерзім өткен жағдайда"}[penalty[1].lower()]
         party = {"исполнитель": "Орындаушы", "подрядчик": "Мердігер", "поставщик": "Өнім беруші",
                  "покупатель": "Сатып алушы", "заказчик": "Тапсырыс беруші"}[penalty[2].lower()]
-        amount = {"суммы": "соманың", "цены": "бағаның"}[penalty[4].lower()]
-        return f"{context} {party} әрбір кешіккен күн үшін {amount} {penalty[3]} %-ын төлейді{penalty[5]}"
+        amount = {"суммы": "соманың", "цены": "бағаның",
+                  "стоимости просроченной партии": "мерзімі өткен партия құнының"}[penalty[4].lower()]
+        return f"{context} {party} мерзімі өткен әрбір күн үшін {amount} {penalty[3]} %-ын төлейді{penalty[5]}"
     return None
 
 
@@ -228,12 +268,20 @@ def fixed_attachment_instruction(text):
     return f"{included.capitalize()} тіркеңіз, бірақ {excluded} қоса тіркемеңіз{match[3]}"
 
 
+def split_sentences(text):
+    text = re.sub(r"\u00ad\s*", "", text)
+    result = []
+    for boundary in sentenize(text):
+        result.extend(part.strip() for part in date_sentence_boundary.split(boundary.text) if part.strip())
+    return result
+
+
 def split_long_paragraph(text, tokenizer):
     text = text.strip()
     if len(tokenizer.encode(text, verbose=False)) <= 384:
         return [text]
     parts = []
-    for sentence in sentence_boundary.split(text):
+    for sentence in split_sentences(text):
         if len(tokenizer.encode(sentence, verbose=False)) <= 384:
             parts.append(sentence)
             continue
@@ -275,56 +323,37 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
         return [approved.get(text.strip(), text) for text in paragraphs]
     torch, tokenizer, model = load_engine()
     pieces_by_paragraph = {
-        text: [piece for sentence in (sentence_boundary.split(text) if sentencewise else [text])
+        text: [piece for sentence in (split_sentences(text) if sentencewise else [text])
                for piece in split_long_paragraph(sentence, tokenizer)]
         for text in pending
     }
     # Batch similar lengths to limit decoder padding, then reconstruct original order.
     pieces = list(dict.fromkeys(piece for group in pieces_by_paragraph.values() for piece in group))
     if sentencewise:
-        translations.update((piece, fixed) for piece in pieces
-                            if (fixed := fixed_payment_instruction(piece) or fixed_attachment_instruction(piece)) is not None)
+        for piece in pieces:
+            fixed = approved.get(piece.strip()) or fixed_payment_instruction(piece) or fixed_attachment_instruction(piece)
+            if fixed is not None:
+                translations[piece] = fixed
+            elif not re.search(r"[А-Яа-яЁё]{2}", piece):
+                translations[piece] = piece
+            elif page_number := re.fullmatch(r"(?:Страница|Стр\.)\s+(\d+)(?:\s+из\s+(\d+))?", piece, re.IGNORECASE):
+                translations[piece] = (f"{page_number[2]} беттің {page_number[1]}-беті"
+                                       if page_number[2] else f"{page_number[1]}-бет")
         pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
+    invalid = set()
     for offset in range(0, len(pieces), 4):
         batch = pieces[offset:offset + 4]
-        inputs = tokenizer(batch, padding=True, return_tensors="pt", verbose=False)
-        with torch.inference_mode():
-            tokens = model.generate(**inputs, num_beams=2, max_new_tokens=512)
-        if tokens.shape[1] >= 513:
-            raise HTTPException(422, "Один фрагмент перевода слишком длинный. Разбейте исходный абзац.")
-        decoded = tokenizer.batch_decode(tokens, skip_special_tokens=True)
+        decoded = generate_candidates(torch, tokenizer, model, batch, retry=False)
         for source, result in zip(batch, decoded, strict=True):
-            if not result.strip():
-                raise HTTPException(422, "Модель вернула пустой перевод одного из фрагментов.")
-            translations[source] = normalize_kazakh(result)
+            if not result:
+                invalid.add(source)
+            translations[source] = finish_translation(source, result) if result else source
         if sentencewise:
-            flagged = [source for source in batch if
+            flagged = [source for source in batch if source in invalid or
                        protected_fields(source) != protected_fields(translations[source])
-                       or missing_legal_terms(source, translations[source])]
-            if flagged:
-                retry_sources = [mask_long_identifiers(clarify_ambiguous_terms(source)) for source in flagged]
-                retry_inputs = tokenizer(
-                    [masked for masked, _ in retry_sources],
-                    padding=True, return_tensors="pt", verbose=False,
-                )
-                with torch.inference_mode():
-                    retry_tokens = model.generate(
-                        **retry_inputs, num_beams=6, num_return_sequences=3, max_new_tokens=512,
-                    )
-                decoded_retry = tokenizer.batch_decode(retry_tokens, skip_special_tokens=True)
-                for index, source in enumerate(flagged):
-                    for candidate_number in range(index * 3, index * 3 + 3):
-                        if (retry_tokens[candidate_number] != tokenizer.pad_token_id).sum().item() >= 512:
-                            continue
-                        result = normalize_kazakh(restore_identifiers(
-                            decoded_retry[candidate_number], retry_sources[index][1],
-                        ))
-                        result = preserve_inclusive_end_date(source, result)
-                        if (result.strip() and protected_fields(source) == protected_fields(result)
-                                and not missing_legal_terms(source, result)):
-                            translations[source] = result
-                            break
+                       or quality_issues(source, translations[source])]
+            retry_candidates(torch, tokenizer, model, flagged, translations, invalid)
         progress(min(offset + len(batch), len(pieces)), len(pieces))
     outputs = []
     for index, text in enumerate(paragraphs):
@@ -338,8 +367,57 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                 protected_fields(piece) != protected_fields(translations[piece]) for piece in pieces_for_text
             )
             missing = list(dict.fromkeys(
-                term for piece in pieces_for_text for term in missing_legal_terms(piece, translations[piece])
+                term for piece in pieces_for_text for term in quality_issues(piece, translations[piece])
             ))
+            if any(piece in invalid for piece in pieces_for_text):
+                missing.append("модель не завершила перевод")
             if fields_changed or missing:
                 review[index] = (fields_changed, missing)
     return outputs
+
+
+def generate_candidates(torch, tokenizer, model, batch, *, retry):
+    inputs = tokenizer(batch, padding=True, return_tensors="pt", verbose=False)
+    longest = int(inputs.attention_mask.sum(dim=1).max().item())
+    maximum = min(512, max(28, int(longest * (2.2 if retry else 1.6)) + 14))
+    options = {"num_beams": 6 if retry else 4, "num_return_sequences": 3 if retry else 1,
+               "early_stopping": True, "no_repeat_ngram_size": 3, "max_new_tokens": maximum}
+    if not retry:
+        options["repetition_penalty"] = 1.15
+    with torch.inference_mode():
+        tokens = model.generate(**inputs, **options)
+    eos = tokenizer.eos_token_id
+    return [text if eos in token_ids else "" for token_ids, text in zip(
+        tokens.tolist(), tokenizer.batch_decode(tokens, skip_special_tokens=True), strict=True,
+    )]
+
+
+def finish_translation(source, result):
+    result = normalize_kazakh(result.strip())
+    # Only recover initial capitalization where the source used it.
+    if result and source[:1].isupper() and re.match(r"[а-яёәғқңөұүһі]", result):
+        result = result[0].upper() + result[1:]
+    return result
+
+
+def retry_candidates(torch, tokenizer, model, flagged, translations, invalid):
+    for broad_mask in (False, True):
+        if not flagged:
+            return
+        prepared = [mask_long_identifiers(clarify_ambiguous_terms(source), all_fields=broad_mask)
+                    for source in flagged]
+        candidates = generate_candidates(torch, tokenizer, model, [text for text, _ in prepared], retry=True)
+        unresolved = []
+        for index, (source, (_, slots)) in enumerate(zip(flagged, prepared, strict=True)):
+            for candidate in candidates[index * 3:index * 3 + 3]:
+                result = finish_translation(source, restore_identifiers(candidate, slots))
+                result = preserve_inclusive_end_date(source, result)
+                if (result.strip() and protected_fields(source) == protected_fields(result)
+                        and not quality_issues(source, result)):
+                    translations[source] = result
+                    invalid.discard(source)
+                    break
+            else:
+                if not broad_mask and protected_fields(source) != protected_fields(translations[source]):
+                    unresolved.append(source)
+        flagged = unresolved
