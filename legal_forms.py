@@ -1,7 +1,7 @@
 import re
 
+from technical_text import NUMBER_REFERENCE, company_name, literal_fields, localize_reference, map_unprotected, technical_fields
 
-OPF = {"ТОО": "ЖШС", "АО": "АҚ", "ИП": "ЖК"}
 ROLE = {"заказчик": "Тапсырыс беруші", "исполнитель": "Орындаушы",
         "поставщик": "Өнім беруші", "покупатель": "Сатып алушы",
         "кредитор": "Кредитор", "должник": "Борышкер"}
@@ -17,8 +17,20 @@ MONTHS = dict(zip(
 ))
 
 
-def company_name(value):
-    return re.sub(r"\b(ТОО|АО|ИП)\s+(«[^»]+»)", lambda m: f"{m[2]} {OPF[m[1]]}", value)
+def fixed_legal_label(text):
+    if match := re.fullmatch(r"(покупатель|поставщик|заказчик|исполнитель|кредитор|должник)(:)", text, re.IGNORECASE):
+        result = ROLE[match[1].casefold()]
+        return (result.upper() if match[1].isupper() else result) + match[2]
+    if re.fullmatch(r"(?:№|No|Но|Nº|N°)\s*р\s*/\s*с", text, re.IGNORECASE):
+        return "Р/с №"
+    if re.fullmatch(r"(?:серийный|сериялық)\s*(?:№|No|Но|Nº|N°)", text, re.IGNORECASE):
+        return "СЕРИЯЛЫҚ №" if text.isupper() else "Сериялық №"
+    if match := re.fullmatch(rf"(Договор)(\s+)({NUMBER_REFERENCE})", text, re.IGNORECASE):
+        heading = "ШАРТ" if match[1].isupper() else "Шарт"
+        return heading + match[2] + localize_reference(match[3])
+    if not re.search(r"[^\W\d_]", technical_fields.sub("", text)):
+        return technical_fields.sub(lambda match: localize_reference(match[0]), text)
+    return None
 
 
 def localize_address(value):
@@ -70,21 +82,25 @@ def request_item(text):
 
 
 def preserve_typography(source, translated):
-    defined_terms = {**ROLE, "договор": "Шарт", "соглашение": "Келісім"}
-    for match in re.finditer(r"\(далее\s*[-–—]\s*([А-Яа-яЁё]+)\)", source, re.IGNORECASE):
-        if term := defined_terms.get(match[1].casefold()):
-            translated = re.sub(
-                rf"\([^()\n]{{0,26}}?[-–—]\s*{re.escape(term)}\)",
-                f"(бұдан әрі — {term})", translated, count=1, flags=re.IGNORECASE,
-            )
-    if re.search(r"\bзакрывающ\w+\s+документ\w*", source, re.IGNORECASE):
-        translated = re.sub(r"\bжабатын(?=\s+құжат)", "есеп айырысу", translated, flags=re.IGNORECASE)
-    if " — " in source:
-        translated = re.sub(r"\s+[-–]\s+", " — ", translated)
-    if " / " in source:
-        translated = re.sub(r"(?<=\w)\s*/\s*(?=\w)", " / ", translated)
-    if "№" in source:
-        translated = re.sub(r"\b(?:N|No|Nº|N°)\s*(?=\d)", "№ ", translated)
+    def apply_rules(prose):
+        defined_terms = {**ROLE, "договор": "Шарт", "соглашение": "Келісім"}
+        for match in re.finditer(r"\(далее\s*[-–—]\s*([А-Яа-яЁё]+)\)", source, re.IGNORECASE):
+            if term := defined_terms.get(match[1].casefold()):
+                prose = re.sub(
+                    rf"\([^()\n]{{0,26}}?[-–—]\s*{re.escape(term)}\)",
+                    f"(бұдан әрі — {term})", prose, count=1, flags=re.IGNORECASE,
+                )
+        if re.search(r"\bзакрывающ\w+\s+документ\w*", source, re.IGNORECASE):
+            prose = re.sub(r"\bжабатын(?=\s+құжат)", "есеп айырысу", prose, flags=re.IGNORECASE)
+        if " — " in source:
+            prose = re.sub(r"\s+[-–]\s+", " — ", prose)
+        if " / " in source:
+            prose = re.sub(r"(?<=\w)\s*/\s*(?=\w)", " / ", prose)
+        if "№" in source:
+            prose = re.sub(r"\b(?:N|No|Nº|N°)\s*(?=\d)", "№ ", prose)
+        return prose
+
+    translated = map_unprotected(translated, literal_fields, apply_rules)
     attachment = re.search(r"на\s+(\d+)\s*л\.\s*в\s+(\d+)\s*экз\.\s*$", source, re.IGNORECASE)
     if attachment:
         translated = re.sub(

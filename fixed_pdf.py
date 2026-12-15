@@ -1,5 +1,6 @@
 """Recompose searchable PDF text inside its original layout coordinates."""
 
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
@@ -43,6 +44,8 @@ def char_style(char):
 
 def source_blocks(page):
     blocks = []
+    vertical_edges = page.vertical_edges
+    horizontal_edges = page.horizontal_edges
     for box in sorted(page.objects.get("textlinehorizontal", []), key=lambda item: (-item["y0"], item["x0"])):
         text = box["text"].strip()
         if not text:
@@ -51,21 +54,30 @@ def source_blocks(page):
                  and box["y0"] - .1 <= (c["y0"] + c["y1"]) / 2 <= box["y1"] + .1]
         if not chars:
             raise HTTPException(422, "Не удалось сопоставить текст с координатами PDF.")
-        styles = Counter(char_style(c) for c in chars if c["text"].strip())
-        base = styles.most_common(1)[0][0]
-        font, size, color = base
-        emphasis = []
-        for style, group in groupby(sorted(chars, key=lambda c: c["x0"]), key=char_style):
-            phrase = "".join(item["text"] for item in group).strip()
-            if phrase and style != base:
-                emphasis.append((phrase, style[0], style[2]))
-        baseline = Counter(round(c["matrix"][5], 2) for c in chars).most_common(1)[0][0]
-        current = Block(text, box["x0"], box["x1"], font, size, color, [baseline], emphasis)
+        vertical = sorted({edge["x0"] for edge in vertical_edges
+                           if edge["y0"] <= box["y0"] and edge["y1"] >= box["y1"]
+                           and box["x0"] < edge["x0"] < box["x1"]
+                           and not any(c["x0"] + .2 < edge["x0"] < c["x1"] - .2
+                                       for c in chars if c["text"].strip())})
+        if vertical:
+            for _, group in groupby(sorted(chars, key=lambda c: c["x0"]),
+                                    key=lambda c: bisect_right(vertical, (c["x0"] + c["x1"]) / 2)):
+                cell_chars = list(group)
+                value = pdfplumber.utils.extract_text(cell_chars).strip()
+                if value:
+                    blocks.append(line_block(value, min(c["x0"] for c in cell_chars),
+                                             max(c["x1"] for c in cell_chars), cell_chars))
+            continue
+        current = line_block(text, box["x0"], box["x1"], chars)
+        baseline = current.baselines[0]
         previous = blocks[-1] if blocks else None
         if (previous and abs(previous.left - current.left) < 1.5
-                and (previous.font, previous.size, previous.color) == (font, size, color)
-                and 0 < previous.baselines[-1] - baseline < size * 1.65
+                and (previous.font, previous.size, previous.color) == (current.font, current.size, current.color)
+                and 0 < previous.baselines[-1] - baseline < current.size * 1.65
                 and previous.right - previous.left > page.width * .4
+                and not any(baseline < edge["y0"] < previous.baselines[-1]
+                            and edge["x0"] < current.right and edge["x1"] > current.left
+                            for edge in horizontal_edges)
                 and not previous.text.endswith((".", "!", "?", ":"))
                 and not numbered_line.match(text) and fixed_form_text(text) is None):
             previous.text += " " + text
@@ -84,6 +96,19 @@ def source_blocks(page):
                 and page.width * .03 <= left_margin <= page.width * .22):
             block.available_right = margin_space(page, block, blocks, left_margin)
     return blocks
+
+
+def line_block(text, left, right, chars):
+    styles = Counter(char_style(c) for c in chars if c["text"].strip())
+    base = styles.most_common(1)[0][0]
+    font, size, color = base
+    emphasis = []
+    for style, group in groupby(sorted(chars, key=lambda c: c["x0"]), key=char_style):
+        phrase = "".join(item["text"] for item in group).strip()
+        if phrase and style != base:
+            emphasis.append((phrase, style[0], style[2]))
+    baseline = Counter(round(c["matrix"][5], 2) for c in chars).most_common(1)[0][0]
+    return Block(text, left, right, font, size, color, [baseline], emphasis)
 
 
 def margin_space(page, block, blocks, margin):
@@ -203,13 +228,14 @@ def locate_emphasis(text, emphasis, translated_phrases):
 
 
 def fit_text(text, font, size, width, line_count, color=(0,), emphasis=(), *, extra_height=0):
-    text = technical_fields.sub(lambda match: match[0].replace(" ", "\u00a0"), text.strip())
-    text = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), text)
+    text = text.strip()
+    wrapped = technical_fields.sub(lambda match: match[0].replace(" ", "\u00a0"), text)
+    wrapped = number_pattern.sub(lambda match: match[0].replace(" ", "\u00a0"), wrapped)
     words = []
-    for match in re.finditer(r"[^ \t\r\n]+", text):
+    for match in re.finditer(r"[^ \t\r\n]+", wrapped):
         style = next(((face, fill) for start, end, face, fill in emphasis
                       if match.start() < end and start < match.end()), (font, color))
-        words.append((match[0], *style))
+        words.append((text[match.start():match.end()], *style))
     minimum = min(size, max(7.0, size * .8))
     attempts = [size - step * .25 for step in range(int((size - minimum) / .25) + 1)]
     for fitted in [*attempts, minimum]:

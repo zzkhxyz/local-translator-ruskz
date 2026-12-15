@@ -13,9 +13,9 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from docx_styles import replace_paragraph_text
-from legal_forms import LABELS, MONTHS, STYLE_WORDS, company_name, localize_address, preserve_typography, request_header, request_item
-from translation import missing_legal_terms, protected_fields, translate_paragraphs
-from technical_text import fixed_technical_label, numbered_line, split_numbered_line, technical_term_issues
+from legal_forms import LABELS, MONTHS, STYLE_WORDS, company_name, fixed_legal_label, localize_address, preserve_typography, request_header, request_item
+from translation import map_prose, missing_legal_terms, protected_fields, translate_paragraphs
+from technical_text import fixed_technical_label, literal_fields, localize_reference, numbered_line, split_numbered_line, technical_fields, technical_term_issues
 
 MAX_FILE = 10 * 1024 * 1024
 MAX_CHARACTERS = 60_000
@@ -43,7 +43,10 @@ def party_spellings(paragraphs):
 
 def fixed_form_text(text):
     # Translate field labels while preserving the supplied names and identifiers.
-    title = re.fullmatch(r"(ТЕСТОВЫЙ )?ДОГОВОР ПОСТАВКИ(\s*[•·—-]\s*№\s*[\w./-]+)", text, re.IGNORECASE)
+    if label := fixed_legal_label(text):
+        return label
+    text = technical_fields.sub(lambda match: localize_reference(match[0]), text)
+    title = re.fullmatch(r"(ТЕСТОВЫЙ )?ДОГОВОР ПОСТАВКИ(\s*(?:[•·—-]\s*)?№\s*[\w./-]+)", text, re.IGNORECASE)
     if title:
         label = "ЖЕТКІЗУ ШАРТЫНЫҢ СЫНАҚ НҰСҚАСЫ" if title[1] else "ЖЕТКІЗУ ШАРТЫ"
         return label + title[2]
@@ -102,13 +105,24 @@ def fixed_form_text(text):
             "ДНЕЙ ПРОСРОЧКИ": "Кешіккен күндер"}.get(text.upper())
 
 
+def pdf_columns(line):
+    spans = [match.span() for match in literal_fields.finditer(line)]
+    columns = []
+    start = 0
+    for gap in column_gap.finditer(line):
+        if not any(left < gap.end() and gap.start() < right for left, right in spans):
+            columns.append(line[start:gap.start()])
+            start = gap.end()
+    return [*columns, line[start:]]
+
+
 def pdf_blocks(text):
     for block in re.split(r"\n[ \t]*\n+", text):
         lines = [line.strip() for line in block.splitlines() if line.strip()]
         current = []
         for line in lines:
             heading = line.isupper() and line.isalpha()
-            standalone = heading or fixed_form_text(line) is not None or bool(column_gap.search(line))
+            standalone = heading or fixed_form_text(line) is not None or len(pdf_columns(line)) > 1
             if current and re.search(r"\b[A-Z0-9]+(?:-[A-Z0-9]+)+-$", current[-1]) and re.match(r"^[A-Z0-9]", line):
                 current[-1] += line
                 continue
@@ -160,8 +174,8 @@ def read_pdf(data):
         blocks = list(pdf_blocks(text))
         table = None
         for index, block in enumerate(blocks):
-            columns = column_gap.split(block)
-            next_columns = column_gap.split(blocks[index + 1]) if index + 1 < len(blocks) else []
+            columns = pdf_columns(block)
+            next_columns = pdf_columns(blocks[index + 1]) if index + 1 < len(blocks) else []
             if len(columns) > 1 and (len(columns) == len(next_columns)
                                      or table is not None and len(columns) == len(table.columns)):
                 if table is None or len(columns) != len(table.columns):
@@ -183,7 +197,8 @@ def read_pdf(data):
                 heading.runs[0].font.color.rgb = RGBColor(0, 0, 0)
                 paragraphs.append(heading)
             else:
-                paragraphs.append(document.add_paragraph(" ".join(block.split())))
+                normalized = map_prose(block, lambda text: re.sub(r"\s+", " ", text), pattern=literal_fields)
+                paragraphs.append(document.add_paragraph(normalized.strip()))
     return document, paragraphs
 
 

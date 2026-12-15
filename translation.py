@@ -7,8 +7,10 @@ import re
 
 from fastapi import HTTPException
 from razdel import sentenize
+from legal_forms import fixed_legal_label
 from technical_text import (
-    NAMED_ACRONYMS, TECHNICAL_FIELDS, acronym_case, expand_acronym_context, expand_technical_shorthand, fixed_technical_label,
+    NAMED_ACRONYMS, TECHNICAL_FIELDS, acronym_case, canonical_reference, expand_acronym_context,
+    expand_technical_shorthand, fixed_technical_label, literal_fields, localize_reference, map_unprotected,
     normalize_technical_terms, protect_abbreviation_dots, phone_extension, split_numbered_line,
     technical_fields, technical_term_issues,
 )
@@ -20,8 +22,8 @@ number_pattern = re.compile(
 )
 reference_pattern = re.compile(
     r"https?://[^\s<>«»()]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"
-    r"|(?<![\w-])(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)[A-Z\d]+(?:-[A-Z\d]+)*(?!\w)"
     rf"|{TECHNICAL_FIELDS}"
+    r"|(?<![\w-])(?=[A-Z\d-]*[A-Z])(?=[A-Z\d-]*\d)[A-Z\d]+(?:-[A-Z\d]+)*(?!\w)"
 )
 iban_pattern = re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?!\w)")
 inclusive_range = re.compile(
@@ -36,6 +38,8 @@ mixed_script_word = re.compile(
 )
 repeat_phrase = re.compile(r"(?<!\w)(\w+\s+\w+\s+\w+)(?:\s+\1){2,}\b", re.IGNORECASE)
 mixed_word = re.compile(r"\b[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІіIi]+\b")
+sentence_end = re.compile(r"""[.!?…][»”"')\]]*$|[»”]$""")
+incomplete_sentence = "пропущен конец предложения"
 legal_terms = (
     (r"\bзадолженност\w*", r"берешек|берешег|қарыз|борыш"),
     (r"\bсудебн\w+\s+расход\w*", r"сот\w*\s+шығы[нс]"),
@@ -62,16 +66,12 @@ legal_terms = (
 )
 
 
+def map_prose(text, transform, references=lambda value: value, *, pattern=reference_pattern):
+    return map_unprotected(text, pattern, transform, references)
+
+
 def normalize_kazakh(text):
-    # Normalize the number sign before parsing protected references.
-    text = re.sub(r"\b(?:No|NO|Nº|N°)[ \u00a0]*(?=\d)", "№ ", text)
-    parts = []
-    offset = 0
-    for match in reference_pattern.finditer(text):
-        parts.extend((_normalize_prose(text[offset:match.start()]), match[0]))
-        offset = match.end()
-    parts.append(_normalize_prose(text[offset:]))
-    return "".join(parts)
+    return map_prose(text, _normalize_prose, localize_reference)
 
 
 def _normalize_prose(text):
@@ -124,17 +124,19 @@ def numeric_fields(text):
 
 
 def protected_fields(text):
-    references = []
-    for match in reference_pattern.finditer(text):
-        value = match[0].rstrip(".,;:!?")
-        if phone_extension.fullmatch(value):
-            value = value.replace("қос.", "доб.")
-        references.append(re.sub(r"\s+", "", value))
-    return numeric_fields(reference_pattern.sub(" ", text)) + Counter(references)
+    references = Counter(canonical_reference(match[0]) for match in reference_pattern.finditer(text))
+    return numeric_fields(reference_pattern.sub(" ", text)) + references
+
+
+def missing_sentence_end(source, result):
+    return (sentence_end.search(reference_pattern.sub(" ", source).rstrip())
+            and not sentence_end.search(reference_pattern.sub(" ", result).rstrip()))
 
 
 def quality_issues(source, result):
     notes = missing_legal_terms(source, result) + technical_term_issues(source, result)
+    if missing_sentence_end(source, result):
+        notes.append(incomplete_sentence)
     source_letters = sum(char.isalpha() for char in source)
     if source_letters >= 20 and not .4 <= len(result.strip()) / len(source.strip()) <= 2.2:
         notes.append("подозрительная длина")
@@ -259,7 +261,7 @@ def restore_identifiers(text, slots):
     if slots and list(re.findall(rf"(?<!\w)(?:{'|'.join(slots)})(?!\w)", text)) != list(slots):
         return ""
     for slot, original in slots.items():
-        sign = r"(?:№\s*)?" if original.startswith("№") else ""
+        sign = r"(?:(?:№|(?i:No|Nº|N°|N))\s*)?" if canonical_reference(original).startswith("№") else ""
         text, count = re.subn(rf"(?<!\w){sign}{slot}(?!\w)", lambda _: original, text)
         if count != 1:
             return ""
@@ -311,31 +313,45 @@ def split_sentences(text):
     text = re.sub(r"\u00ad\s*", "", text)
     result = []
     for boundary in sentenize(protect_abbreviation_dots(text)):
-        result.extend(part.strip() for part in date_sentence_boundary.split(boundary.text.replace("\ue000", "."))
+        restored = boundary.text.translate(str.maketrans("\ue000\ue001\ue002", ".!?"))
+        result.extend(part.strip() for part in date_sentence_boundary.split(restored)
                       if part.strip())
     return result
 
 
 def split_long_paragraph(text, tokenizer):
+    def fits(value):
+        masked, _ = mask_long_identifiers(value, technical_only=True, keep_named=True)
+        return len(tokenizer.encode(masked, verbose=False)) <= 384
+
     text = text.strip()
-    if len(tokenizer.encode(text, verbose=False)) <= 384:
+    if fits(text):
         return [text]
     parts = []
     for sentence in split_sentences(text):
-        if len(tokenizer.encode(sentence, verbose=False)) <= 384:
+        if fits(sentence):
             parts.append(sentence)
             continue
-        words = sentence.split()
+        # Use offsets so references containing spaces stay in one chunk.
+        protected = list(reference_pattern.finditer(sentence))
+        words = []
+        end = 0
+        for match in protected:
+            words.extend((end + part.start(), end + part.end()) for part in re.finditer(r"\S+", sentence[end:match.start()]))
+            words.append(match.span())
+            end = match.end()
+        words.extend((end + part.start(), end + part.end()) for part in re.finditer(r"\S+", sentence[end:]))
         chunk = []
-        for word in words:
-            if len(tokenizer.encode(" ".join([*chunk, word]), verbose=False)) > 384:
-                if not chunk or len(tokenizer.encode(word, verbose=False)) > 384:
+        for start, end in words:
+            candidate = sentence[chunk[0][0] if chunk else start:end]
+            if not fits(candidate):
+                if not chunk or not fits(sentence[start:end]):
                     raise HTTPException(422, "В документе есть слишком длинная последовательность без пробелов.")
-                parts.append(" ".join(chunk))
+                parts.append(sentence[chunk[0][0]:chunk[-1][1]])
                 chunk = []
-            chunk.append(word)
+            chunk.append((start, end))
         if chunk:
-            parts.append(" ".join(chunk))
+            parts.append(sentence[chunk[0][0]:chunk[-1][1]])
     return parts
 
 
@@ -358,9 +374,20 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     unique = list(dict.fromkeys(paragraphs))
     approved = approved_translations()
     translations = {}
-    pending = [text for text in unique if text.strip() not in approved and re.search(r"[А-Яа-яЁё]", text)]
+    pending = []
+    for text in unique:
+        stripped = text.strip()
+        fixed = approved.get(stripped)
+        if fixed is None and sentencewise and stripped:
+            fixed = fixed_legal_label(stripped) or fixed_technical_label(stripped)
+            if fixed == stripped:
+                fixed = text
+        if fixed is not None:
+            translations[text] = fixed
+        elif re.search(r"[А-Яа-яЁё]", text):
+            pending.append(text)
     if not pending:
-        return [approved.get(text.strip(), text) for text in paragraphs]
+        return [translations.get(text, text) for text in paragraphs]
     torch, tokenizer, model = load_engine()
     prefixes = {text: split_numbered_line(text) for text in pending} if sentencewise else {}
     pieces_by_paragraph = {
@@ -373,7 +400,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     if sentencewise:
         for piece in pieces:
             fixed = (approved.get(piece.strip()) or fixed_payment_instruction(piece)
-                     or fixed_attachment_instruction(piece) or fixed_technical_label(piece))
+                     or fixed_attachment_instruction(piece) or fixed_legal_label(piece) or fixed_technical_label(piece))
             if fixed is not None:
                 translations[piece] = fixed
             elif not re.search(r"[А-Яа-яЁё]{2}", piece):
@@ -387,14 +414,15 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     batch_size = 8 if torch is None else 4
     for offset in range(0, len(pieces), batch_size):
         batch = pieces[offset:offset + batch_size]
-        prepared = [mask_long_identifiers(expand_acronym_context(expand_technical_shorthand(source)),
+        prepared = [mask_long_identifiers(model_prose(source),
                                           technical_only=True, keep_named=True) for source in batch]
         decoded = generate_candidates(torch, tokenizer, model, [text for text, _ in prepared], retry=False)
         for source, result, (_, slots) in zip(batch, decoded, prepared, strict=True):
             result = restore_identifiers(result, slots)
-            if not result:
+            result = finish_translation(source, result) if result else ""
+            if not result or (sentencewise and missing_sentence_end(source, result)):
                 invalid.add(source)
-            translations[source] = finish_translation(source, result) if result else source
+            translations[source] = source if source in invalid else result
         if sentencewise:
             flagged = [source for source in batch if source in invalid or
                        protected_fields(source) != protected_fields(translations[source])
@@ -405,7 +433,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
     for index, text in enumerate(paragraphs):
         pieces_for_text = pieces_by_paragraph.get(text)
         if pieces_for_text is None:
-            outputs.append(approved.get(text.strip(), text))
+            outputs.append(translations.get(text, text))
             continue
         prefix = prefixes[text][0] if sentencewise else ""
         outputs.append(prefix + " ".join(translations[piece] for piece in pieces_for_text))
@@ -466,10 +494,33 @@ def completed_sequence(token_ids, eos, maximum):
     return eos in token_ids and token_ids.index(eos) < maximum - 2
 
 
+def uppercase_heading(text):
+    words = reference_pattern.sub(" ", text).split()
+    return bool(words) and len(words) <= 8 and " ".join(words).isupper()
+
+
+def model_prose(source):
+    if uppercase_heading(source):
+        first = True
+
+        def sentence_case(part):
+            nonlocal first
+            if first and any(char.isalpha() for char in part):
+                first = False
+                return re.sub(r"[^\W\d_]", lambda item: item[0].upper(), part.lower(), count=1)
+            return part.lower()
+
+        source = map_prose(source, sentence_case)
+    return map_prose(source, lambda text: expand_acronym_context(expand_technical_shorthand(text)),
+                     pattern=literal_fields)
+
+
 def finish_translation(source, result):
-    if "№" in source:
-        result = re.sub(r"\bN\s*(?=\d)", "№ ", result)
-    result = normalize_kazakh(acronym_case(result.strip()))
+    if "№" in reference_pattern.sub(lambda match: canonical_reference(match[0]), source):
+        result = map_prose(result, lambda text: re.sub(r"\bN\s*(?=\d)", "№ ", text))
+    result = map_prose(normalize_kazakh(result.strip()), acronym_case, pattern=literal_fields)
+    if uppercase_heading(source):
+        return map_prose(result, str.upper)
     # Only recover initial capitalization where the source used it.
     if result and source[:1].isupper() and re.match(r"[а-яёәғқңөұүһі]", result):
         result = result[0].upper() + result[1:]
@@ -480,7 +531,8 @@ def retry_candidates(torch, tokenizer, model, flagged, translations, invalid):
     for broad_mask in (False, True):
         if not flagged:
             return
-        prepared = [mask_long_identifiers(clarify_ambiguous_terms(source), all_fields=broad_mask)
+        prepared = [mask_long_identifiers(map_prose(model_prose(source), clarify_ambiguous_terms, pattern=literal_fields),
+                                          all_fields=broad_mask)
                     for source in flagged]
         candidates = generate_candidates(torch, tokenizer, model, [text for text, _ in prepared], retry=True)
         unresolved = []
