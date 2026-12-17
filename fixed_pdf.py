@@ -45,8 +45,14 @@ def char_style(char):
 
 def source_blocks(page):
     blocks = []
-    vertical_edges = page.vertical_edges
-    horizontal_edges = page.horizontal_edges
+    def pdf_edge(edge):
+        # pdfplumber exposes curve segments with top-origin bounds only.
+        if "y0" in edge and "y1" in edge:
+            return edge
+        return dict(edge, y0=page.height - edge["bottom"], y1=page.height - edge["top"])
+
+    vertical_edges = [pdf_edge(edge) for edge in page.vertical_edges]
+    horizontal_edges = [pdf_edge(edge) for edge in page.horizontal_edges]
     for box in sorted(page.objects.get("textlinehorizontal", []), key=lambda item: (-item["y0"], item["x0"])):
         text = box["text"].strip()
         if not text:
@@ -261,6 +267,16 @@ def fit_text(text, font, size, width, line_count, color=(0,), emphasis=(), *, ex
     return None
 
 
+def fit_block(text, font, size, width, count, color, spans, *, extra_height=0, original=False):
+    # Prefer natural width. Allow more compression only for already flagged originals.
+    scales = (1., .98, .95, .9, .86) + ((.8, .78) if original else ())
+    for scale in scales:
+        fitted = fit_text(text, font, size, width / scale, count, color, spans, extra_height=extra_height)
+        if fitted:
+            return fitted, scale
+    return None, 1.
+
+
 def translated_blocks(blocks, progress):
     originals = [block.text for block in blocks]
     fixed = {}
@@ -305,13 +321,13 @@ def translate_fixed_pdf(data, progress):
             raise HTTPException(422, "Фиксированный режим недоступен для защищённых PDF и форм.")
         if not 1 <= len(reader.pages) <= MAX_PAGES:
             raise HTTPException(422, f"PDF должен содержать от 1 до {MAX_PAGES} страниц.")
-        with pdfplumber.open(BytesIO(data), laparams={}) as source:
+        with pdfplumber.open(BytesIO(data), laparams={'all_texts': True}) as source:
             page_blocks = []
             for page in source.pages:
                 if not page.chars or any(not char["upright"] for char in page.chars) or page.rotation:
                     raise HTTPException(422, "Фиксированный режим требует текстовый PDF без повёрнутых страниц и текста.")
-                if any(abs(a - b) > .02 for a, b in zip(page.cropbox, page.mediabox, strict=True)) or any(page.mediabox[:2]):
-                    raise HTTPException(422, "Фиксированный режим не поддерживает обрезанные или смещённые страницы.")
+                if any(abs(a - b) > .02 for a, b in zip(page.cropbox, page.mediabox, strict=True)):
+                    raise HTTPException(422, "Фиксированный режим не поддерживает страницы с отдельной областью обрезки.")
                 blocks = source_blocks(page)
                 parsed = Counter(char for block in blocks for char in block.text if not char.isspace())
                 original = Counter(char for item in page.chars for char in item["text"] if not char.isspace())
@@ -352,18 +368,19 @@ def translate_fixed_pdf(data, progress):
             width_limit = (block.available_right or block.right) - block.left + .15
             extra_height = (max(0, block.baselines[-1] - block.cell_floor - block.size * .25)
                             if block.cell_floor is not None else 0)
-            fitted = fit_text(result, font, block.size, width_limit,
-                              len(block.baselines), block.color, spans, extra_height=extra_height)
+            fitted, scale = fit_block(
+                result, font, block.size, width_limit, len(block.baselines), block.color, spans,
+                extra_height=extra_height)
             if fitted is None:
                 warnings.append({"page": number, "block": identifier, "reason": "overflow",
                                  "minimum_pt": round(min(block.size, max(7, block.size * .8)), 2)})
                 spans, _ = locate_emphasis(block.text, block.emphasis, {})
-                fitted = fit_text(block.text, font, block.size, width_limit,
-                                  len(block.baselines), block.color, spans)
+                fitted, scale = fit_block(
+                    block.text, font, block.size, width_limit, len(block.baselines), block.color, spans, original=True)
             if fitted is None:
                 raise HTTPException(422, f"Страница {number}, блок {identifier}: не удалось вписать даже исходный текст.")
             size, gap, lines = fitted
-            shrunk += int(size < block.size - .01)
+            shrunk += int(size < block.size - .01 or scale < 1.)
             baselines = block.baselines + [
                 block.baselines[-1] - size * 1.15 * (row + 1)
                 for row in range(max(0, len(lines) - len(block.baselines)))
@@ -371,8 +388,9 @@ def translate_fixed_pdf(data, progress):
             for baseline, (used, line) in zip(baselines, lines):
                 x = block.left
                 if len(lines) == 1 and abs((block.left + block.right - width) / 2) < 1.5:
-                    x = (block.left + block.right - used) / 2
+                    x = (block.left + block.right - used * scale) / 2
                 text_object = canvas.beginText(x, baseline)
+                text_object.setHorizScale(100 * scale)
                 for word_number, (word, face, color, _) in enumerate(line):
                     if word_number:
                         text_object.setFont(font, size)
@@ -383,7 +401,9 @@ def translate_fixed_pdf(data, progress):
                 canvas.drawText(text_object)
         canvas.showPage()
         canvas.save()
-        page.merge_page(PdfReader(BytesIO(overlay.getvalue())).pages[0])
+        layer = PdfReader(BytesIO(overlay.getvalue())).pages[0]
+        # PDFMiner gives page-local coordinates even for nonzero MediaBox origins.
+        page.merge_translated_page(layer, float(page.mediabox.left), float(page.mediabox.bottom))
     output = BytesIO()
     writer.write(output)
     return output.getvalue(), warnings, shrunk
