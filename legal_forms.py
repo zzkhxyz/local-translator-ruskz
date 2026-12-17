@@ -26,7 +26,7 @@ def fixed_legal_label(text):
         return f"{copies[1]} данада"
     if clause := re.fullmatch(r"(?:п\.|пункт)\s*(\d+(?:\.\d+)*)(\.?)", text, re.IGNORECASE):
         return f"{clause[1]}-тармақ{clause[2]}"
-    if match := re.fullmatch(r"(покупатель|поставщик|заказчик|исполнитель|кредитор|должник)(:)", text, re.IGNORECASE):
+    if match := re.fullmatch(r"(покупатель|поставщик|заказчик|исполнитель|кредитор|должник)(:?)", text, re.IGNORECASE):
         result = ROLE[match[1].casefold()]
         return (result.upper() if match[1].isupper() else result) + match[2]
     if re.fullmatch(r"(?:№|No|Но|Nº|N°)\s*р\s*/\s*с", text, re.IGNORECASE):
@@ -41,7 +41,37 @@ def fixed_legal_label(text):
     return None
 
 
+def waybill(source):
+    return re.search(r"\bнакладн(?:ая|ую|ой|ые|ых|ыми|ым)\b(?!\s+(?:расход|затрат|плат|детал|элемент|замок|панел)\w*)",
+                     source, re.IGNORECASE)
+
+
 def normalize_bureaucratic_terms(source, translated):
+    substitutions = []
+    if re.search(r"\b(?:измен\w*|меня\w*)\b[^.!?;]{0,35}\bсостав\w*\s+работ\b", source, re.I):
+        translated = map_unprotected(translated, literal_fields, lambda text: re.sub(
+            r"(\bжұмыстардың\s+құрамын|\bжұмыс\s+құрамын)([^.!?;]{0,90}?)\bауыстыруға\b",
+            r"\1\2өзгертуге", text, flags=re.I))
+    if re.search(r"\b(?:направьте|отправьте|вышлите|перешлите)\b", source, re.I) and "@" in source:
+        substitutions.append((r"\bжолдаңыз\b(?=[.!?]?$)", "жіберіңіз"))
+    if re.search(r"\bне\s+более\b", source, re.I):
+        translated = map_unprotected(translated, literal_fields, lambda text: re.sub(
+            r"\b([Ққ]ұн)нан\s+(\d+(?:[.,]\d+)?)\s+пайыздан(?=\s+аспай)",
+            r"\1ның \2 пайызынан", text))
+
+    if waybill(source):
+        substitutions.append((r"\bжөнелтпе\s+құжат", "жүкқұжат"))
+    if re.search(r"\bзаказчик\w*", source, re.IGNORECASE):
+        substitutions.append((r"\bтапсырысшы\b", "тапсырыс беруші"))
+    for pattern, replacement in substitutions:
+        def apply(prose):
+            def substitute(match):
+                if match[0].isupper():
+                    return replacement.upper()
+                return replacement.capitalize() if match[0][0].isupper() else replacement
+            return re.sub(pattern, substitute, prose, flags=re.IGNORECASE)
+        translated = map_unprotected(translated, literal_fields, apply)
+
     if (re.search(r"\bпоставщик\w*", source, re.IGNORECASE)
             and not re.search(r"\b(?:перевозчик|экспедитор|доставщик)\w*", source, re.IGNORECASE)):
         translated = map_unprotected(

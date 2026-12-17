@@ -10,7 +10,7 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from translation import load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
+from translation import available_modes, default_mode, translation_mode, load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
 
 app = FastAPI(title="Russian–Kazakh Translator")
 job = Lock()
@@ -20,6 +20,7 @@ docx_media_type = "application/vnd.openxmlformats-officedocument.wordprocessingm
 
 
 class TranslationRequest(BaseModel):
+    mode: Literal["fast", "strict"] | None = None
     text: str = Field(min_length=1, max_length=60_000)
 
 
@@ -46,6 +47,7 @@ def health():
     present = (Path(ct2) / "model.bin").is_file() if ct2 else (model_path / "model.safetensors").is_file()
     return {"service": "local-translator-ruskz",
             "model_files_present": present, "backend": "ctranslate2" if ct2 else "pytorch",
+            "modes": available_modes(), "default_mode": default_mode(),
             "model_loaded": bool(load_engine.cache_info().currsize)}
 
 
@@ -59,8 +61,9 @@ def translate(request: TranslationRequest):
     try:
         parts = re.split(r"(\r\n|\n|\r)", request.text)
         reviews = {}
-        result = translate_paragraphs(parts, sentencewise=True, review=reviews)
-        return {"translation": "".join(result),
+        with translation_mode(request.mode) as selected:
+            result = translate_paragraphs(parts, sentencewise=True, review=reviews)
+        return {"mode": selected, "translation": "".join(result),
                 "check_numbers": any(changed for changed, _ in reviews.values())
                 or any(protected_fields(a) != protected_fields(b) for a, b in zip(parts, result)),
                 "review_lines": [index for index, (source, translated) in enumerate(
@@ -79,17 +82,18 @@ def process_document(record, extension, data, layout):
         def progress(done, total):
             record.update(completed=done, total=total)
 
-        if layout == "fixed":
-            from fixed_pdf import translate_fixed_pdf
+        with translation_mode(record.get("mode")):
+            if layout == "fixed":
+                from fixed_pdf import translate_fixed_pdf
 
-            output, layout_warnings, shrunk = translate_fixed_pdf(data, progress)
-            warnings, skipped, terminology_warnings = [], 0, []
-            record.update(format="pdf", layout_warnings=layout_warnings, shrunk_blocks=shrunk)
-        else:
-            from document_translation import translate_document
+                output, layout_warnings, shrunk = translate_fixed_pdf(data, progress)
+                warnings, skipped, terminology_warnings = [], 0, []
+                record.update(format="pdf", layout_warnings=layout_warnings, shrunk_blocks=shrunk)
+            else:
+                from document_translation import translate_document
 
-            output, warnings, skipped, terminology_warnings = translate_document(extension, data, progress)
-            record.update(format="docx")
+                output, warnings, skipped, terminology_warnings = translate_document(extension, data, progress)
+                record.update(format="docx")
         record.update(result=output, numeric_warnings=warnings, skipped=skipped,
                       terminology_warnings=terminology_warnings,
                       status="done", elapsed_ms=round((perf_counter() - started) * 1000))
@@ -105,7 +109,8 @@ def process_document(record, extension, data, layout):
 
 
 @app.post("/v1/documents", status_code=202)
-def submit_document(file: UploadFile, layout: Annotated[Literal["editable", "fixed"], Form()] = "editable"):
+def submit_document(file: UploadFile, layout: Annotated[Literal["editable", "fixed"], Form()] = "editable",
+                    mode: Annotated[Literal["fast", "strict"] | None, Form()] = None):
     from document_translation import MAX_FILE
 
     extension = Path(file.filename or "").suffix.lower()
@@ -127,7 +132,8 @@ def submit_document(file: UploadFile, layout: Annotated[Literal["editable", "fix
         while len(documents) >= 3:
             del documents[next(iter(documents))]
         key = uuid4().hex
-        record = {"status": "running", "completed": 0, "total": 0}
+        with translation_mode(mode) as selected:
+            record = {"mode": selected, "status": "running", "completed": 0, "total": 0}
         documents[key] = record
         Thread(target=process_document, args=(record, extension, data, layout), daemon=True).start()
     except Exception:

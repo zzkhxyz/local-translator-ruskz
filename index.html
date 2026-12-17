@@ -28,6 +28,10 @@
 </style>
 <main>
   <h1>Перевод на казахский</h1>
+  <label>Режим для текста и документов
+    <select id="mode"><option value="">По умолчанию</option></select>
+  </label>
+  <p>Быстрый — для повседневных задач. Строгий — для важных документов. В обоих режимах проверяйте отмеченные места.</p>
   <form>
     <div class="panes">
       <label>Русский<textarea id="source" maxlength="60000" required placeholder="Вставьте текст до 60 000 символов"></textarea></label>
@@ -51,6 +55,13 @@
   <p><a href="/docs">Документация API</a></p>
 </main>
 <script>
+  const mode = document.querySelector('#mode');
+  fetch('/health', {cache: 'no-store'}).then(r => r.json()).then(data => {
+    if (!data.modes?.length) return;
+    const names = {fast: 'Быстрый · CTranslate2', strict: 'Строгий · PyTorch'};
+    mode.replaceChildren(...data.modes.map(key => new Option(names[key], key)));
+    mode.value = data.modes.includes(data.default_mode) ? data.default_mode : data.modes[0];
+  }).catch(() => {});
   const form = document.querySelector('form');
   const source = document.querySelector('#source');
   const result = document.querySelector('#result');
@@ -66,7 +77,7 @@
       const response = await fetch('/v1/translate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: source.value})
+        body: JSON.stringify({text: source.value, mode: mode.value || undefined})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Проверьте текст и повторите попытку.');
@@ -118,6 +129,7 @@
     documentSubmit.disabled = true;
     try {
       const body = new FormData();
+      if (mode.value) body.append('mode', mode.value);
       body.append('file', documentFile.files[0]);
       if (fixedLayout.checked) body.append('layout', 'fixed');
       const task = await readJSON(await fetch('/v1/documents', {method: 'POST', body}));

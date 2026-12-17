@@ -12,7 +12,7 @@ from lxml.etree import XMLSyntaxError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from docx_styles import replace_paragraph_text
+from docx_styles import replace_paragraph_text, word_fragments
 from legal_forms import LABELS, MONTHS, STYLE_WORDS, TABLE_LABELS, company_name, fixed_legal_label, localize_address, preserve_typography, request_header, request_item
 from translation import map_prose, missing_legal_terms, protected_fields, translate_paragraphs
 from technical_text import fixed_technical_label, literal_fields, localize_reference, numbered_line, split_numbered_line, technical_fields, technical_term_issues
@@ -210,6 +210,9 @@ def translate_document(extension, data, progress):
 
     editable = []
     skipped = 0
+    paragraph_numbers = []
+    logical_texts = []
+    tab_numbered = set()
     for paragraph in candidates:
         if not paragraph.text.strip():
             continue
@@ -220,12 +223,24 @@ def translate_document(extension, data, progress):
         ):
             skipped += 1
             continue
-        editable.append(paragraph)
+        logical_texts.append(paragraph.text)
+        number = len(logical_texts)
+        full_prefix, _ = split_numbered_line(paragraph.text)
+        pending_number = "\t" in full_prefix
+        for fragment in word_fragments(paragraph):
+            if fragment.text.strip():
+                if pending_number:
+                    if fragment.text.strip() == full_prefix.strip():
+                        continue  # Keep the original number and its following tab.
+                    tab_numbered.add(len(editable))
+                    pending_number = False
+                editable.append(fragment)
+                paragraph_numbers.append(number)
 
     originals = [paragraph.text for paragraph in editable]
     if not originals:
         raise HTTPException(422, "В документе нет доступного для перевода текста.")
-    if sum(map(len, originals)) > MAX_CHARACTERS:
+    if sum(map(len, logical_texts)) > MAX_CHARACTERS:
         raise HTTPException(413, "Разделите документ на части до 60 000 символов.")
     prefixes = []
     to_translate = []
@@ -237,9 +252,10 @@ def translate_document(extension, data, progress):
         prefixes.append(prefix)
         content = content.strip()
         intro = request_header(content)
-        if not prefix:
+        numbered = bool(prefix) or index in tab_numbered
+        if not numbered:
             request_list = intro is not None
-        fixed = request_item(content) if prefix and request_list else None
+        fixed = request_item(content) if numbered and request_list else None
         if fixed is not None:
             request_indexes.append(index)
         row_context = ""
@@ -254,7 +270,7 @@ def translate_document(extension, data, progress):
             to_translate.append(content)
     piece_reviews = {}
     results = iter(translate_paragraphs(to_translate, progress, sentencewise=True, review=piece_reviews))
-    names = party_spellings(originals)
+    names = party_spellings(logical_texts)
     translated = []
     reviews = {}
     model_index = 0
@@ -279,6 +295,11 @@ def translate_document(extension, data, progress):
         missing = list(dict.fromkeys([*missing, *technical_term_issues(split_numbered_line(source)[1], result)]))
         if source == result and not changed and not missing:
             continue
+        index = paragraph_numbers[index - 1]
+        if extension == ".docx" and result.strip():
+            left = source[:len(source) - len(source.lstrip())]
+            right = source[len(source.rstrip()):]
+            result = left + result.strip() + right
         runs = [run for run in paragraph.runs if run.text]
         if not runs:
             continue
@@ -307,4 +328,4 @@ def translate_document(extension, data, progress):
                 )
     output = BytesIO()
     document.save(output)
-    return output.getvalue(), warnings, skipped, terminology_warnings
+    return output.getvalue(), sorted(set(warnings)), skipped, sorted(set(terminology_warnings))
