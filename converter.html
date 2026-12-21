@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru" data-app="portal-pdf-converter">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF-конвертер</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.5 "Segoe UI", sans-serif; color: #182a40; background: #e9eff4; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  main { margin: clamp(24px, 8vh, 90px) auto; width: min(690px, calc(100% - 32px)); }
+  h1 { margin: 0 0 6px; font: bold clamp(36px, 8vw, 64px)/1.1 Georgia, serif; letter-spacing: -.045em; }
+  header p { margin: 0 0 24px; color: #40536a; }
+  form { background: #fff; border: 1px solid #a7b7c8; border-left: 6px solid #22558f; padding: clamp(16px, 5vw, 32px); }
+  label { display: block; font-weight: 650; }
+  select, input, button { font: inherit; }
+  select, input[type=number] { display: block; width: 100%; margin-top: 6px; padding: 9px; color: inherit; background: white; border: 1px solid #778da3; border-radius: 4px; }
+  .drop { margin-top: 18px; padding: 16px; border: 1px dashed #778da3; background: #f3f7fb; }
+  .drop.active { background: #d6e8ff; }
+  #files { display: block; margin-top: 8px; width: 100%; }
+  #selection, #hint, #status { overflow-wrap: anywhere; }
+  #selection, #hint { margin: 8px 0 0; color: #40536a; font-size: .9rem; font-weight: normal; }
+  #resolution { margin-top: 14px; width: 9rem; }
+  button { margin-top: 18px; background: #22558f; color: white; border: 0; border-radius: 4px; padding: 11px 20px; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  :focus-visible { outline: 3px solid #ad4b16; outline-offset: 3px; }
+  #status { min-height: 1.5em; margin: 12px 0 0; }
+  #status.error { color: #96310f; }
+  a { color: #22558f; }
+  footer { margin-top: 12px; font-size: .9rem; }
+</style>
+<main>
+  <nav><a href="/">Переводчик</a> · <a href="/pdf/">PDF-конвертер</a></nav>
+  <header><h1>PDF-конвертер</h1><p>Файлы обрабатываются на этом компьютере.</p></header>
+  <form id="converter">
+    <label for="operation">Операция</label>
+    <select id="operation">
+      <option value="images">Изображения → PDF</option>
+      <option value="office">Документ Office → PDF</option>
+      <option value="png">PDF → PNG (ZIP)</option>
+      <option value="jpg">PDF → JPEG (ZIP)</option>
+      <option value="txt">PDF → текст</option>
+      <option value="docx">PDF → DOCX (только текст)</option>
+      <option value="compress">Сжать PDF</option>
+    </select>
+    <div class="drop" id="drop">
+      <label for="files">Выберите или перетащите файлы</label>
+      <input id="files" type="file" aria-describedby="hint selection">
+      <p id="hint"></p>
+      <p id="selection"></p>
+    </div>
+    <label id="resolution" hidden>Разрешение (DPI)
+      <input id="dpi" type="number" min="72" max="200" value="144">
+    </label>
+    <button id="submit">Конвертировать</button>
+    <p id="status" role="status" aria-live="polite"></p>
+    <a id="download" hidden>Скачать результат</a>
+  </form>
+  <footer><a href="/pdf/docs">Документация API</a></footer>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const form = el('converter');
+  const files = el('files');
+  const operation = el('operation');
+  const drop = el('drop');
+  const submit = el('submit');
+  const status = el('status');
+  const download = el('download');
+  let selected = [];
+  let resultURL;
+  let officeAvailable;
+  let busy = false;
+  const isRaster = () => ['png', 'jpg'].includes(operation.value);
+
+  function clearResult() {
+    if (resultURL) URL.revokeObjectURL(resultURL);
+    resultURL = undefined;
+    download.hidden = true;
+    status.textContent = '';
+    status.className = '';
+  }
+
+  function updateSelection(list) {
+    selected = Array.from(list);
+    el('selection').textContent = selected.map(file => file.name).join(', ');
+    clearResult();
+  }
+
+  function updateOperation() {
+    const mode = operation.value;
+    files.multiple = mode === 'images';
+    files.accept = mode === 'images' ? '.png,.jpg,.jpeg,.webp'
+      : mode === 'office' ? '.docx,.xlsx,.pptx,.odt,.ods,.odp' : '.pdf';
+    el('resolution').hidden = !isRaster();
+    el('hint').textContent = mode === 'office'
+      ? (officeAvailable === false ? 'Для этой операции нужен LibreOffice.' : 'Один файл DOCX, XLSX, PPTX, ODT, ODS или ODP до 25 МБ.')
+      : mode === 'images' ? 'До 20 файлов PNG, JPEG или WebP. Всего до 25 МБ.'
+      : 'Один PDF до 25 МБ и до 40 страниц.';
+    submit.textContent = mode === 'compress' ? 'Сжать PDF' : 'Конвертировать';
+  }
+
+  operation.addEventListener('change', () => {
+    files.value = '';
+    updateSelection([]);
+    updateOperation();
+  });
+  files.addEventListener('change', () => updateSelection(files.files));
+  drop.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (!busy) drop.classList.add('active');
+  });
+  drop.addEventListener('dragleave', () => drop.classList.remove('active'));
+  drop.addEventListener('drop', event => {
+    event.preventDefault();
+    drop.classList.remove('active');
+    if (busy) return;
+    files.files = event.dataTransfer.files;
+    updateSelection(files.files);
+  });
+  fetch('/pdf/health').then(response => response.json()).then(data => {
+    officeAvailable = data.office_available;
+    updateOperation();
+  }).catch(() => {});
+  updateOperation();
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    clearResult();
+    const mode = operation.value;
+    try {
+      if (!selected.length) throw new Error('Выберите файл.');
+      if (mode === 'office' && officeAvailable === false) throw new Error('Установите LibreOffice и перезапустите конвертер.');
+      if (selected.length > 20 || (mode !== 'images' && selected.length > 1)) throw new Error('Выбрано слишком много файлов.');
+      if (selected.reduce((total, file) => total + file.size, 0) > 25 * 1024 * 1024) throw new Error('Общий размер файлов должен быть до 25 МБ.');
+      busy = true;
+      submit.disabled = operation.disabled = files.disabled = el('dpi').disabled = true;
+      status.textContent = 'Обрабатываю файлы…';
+      const body = new FormData();
+      const compress = mode === 'compress';
+      for (const file of selected) body.append(compress ? 'file' : 'files', file);
+      if (!compress) {
+        body.append('target', ['images', 'office'].includes(mode) ? 'pdf' : mode);
+        if (isRaster()) body.append('dpi', el('dpi').value);
+      }
+      const response = await fetch(compress ? '/pdf/v1/compress' : '/pdf/v1/convert', {method: 'POST', body});
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const message = typeof payload.detail === 'string' ? payload.detail : 'Проверьте формат файла и параметры.';
+        throw new Error(response.status === 429 ? 'Конвертер занят. Попробуйте ещё раз через несколько секунд.' : message);
+      }
+      resultURL = URL.createObjectURL(await response.blob());
+      download.href = resultURL;
+      download.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'result';
+      download.hidden = false;
+      status.textContent = 'Файл готов.';
+    } catch (error) {
+      status.className = 'error';
+      status.textContent = error instanceof TypeError ? 'Сервис недоступен. Запустите конвертер с рабочего стола.' : error.message;
+    } finally {
+      busy = false;
+      submit.disabled = operation.disabled = files.disabled = el('dpi').disabled = false;
+    }
+  });
+</script>
+</html>

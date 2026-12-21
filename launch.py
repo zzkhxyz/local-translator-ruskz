@@ -47,7 +47,7 @@ def serve(port):
 
     os.environ.setdefault("TRANSLATOR_CACHE_SIZE", "2048")
     os.environ.setdefault("TRANSLATOR_THREADS", "4")
-    os.environ.setdefault("TRANSLATOR_BATCH_SIZE", "8")
+    os.environ.setdefault("TRANSLATOR_BATCH_SIZE", "16")
     idle = runtime_limit("TRANSLATOR_IDLE_SECONDS", 45 * 60, 24 * 60 * 60)
     server = uvicorn.Server(uvicorn.Config(service.app, host="127.0.0.1", port=port, access_log=False))
     finished = Event()
@@ -82,6 +82,7 @@ def main():
     parser.add_argument("--serve", action="store_true", help="Run the local service in the foreground.")
     parser.add_argument("--no-browser", action="store_true", help="Start the service without opening the browser.")
     parser.add_argument("--port", type=int, default=8092)
+    parser.add_argument("--page", choices=("translate", "pdf"), default="translate")
     args = parser.parse_args()
     if args.serve:
         serve(args.port)
@@ -95,7 +96,7 @@ def main():
                 raise SystemExit(f"Сервис переводчика не запустился на {url}.")
             sleep(.08)
     if not args.no_browser:
-        webbrowser.open(url + "/")
+        webbrowser.open(url + ("/pdf/" if args.page == "pdf" else "/"))
 
 
 if __name__ == "__main__":

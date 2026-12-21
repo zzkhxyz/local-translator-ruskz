@@ -10,6 +10,7 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+import pdf_converter
 from translation import available_modes, default_mode, translation_mode, load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
 
 app = FastAPI(title="Russian–Kazakh Translator")
@@ -165,3 +166,7 @@ def download_document(key: str):
                         headers={"Content-Disposition": 'attachment; filename="translation-kk-layout.pdf"'})
     return Response(record["result"], media_type=docx_media_type,
                     headers={"Content-Disposition": 'attachment; filename="translation-kk-draft.docx"'})
+
+
+pdf_converter.job_slot = job
+app.mount("/pdf", pdf_converter.app, name="pdf")
