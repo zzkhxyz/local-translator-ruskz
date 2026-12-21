@@ -63,6 +63,20 @@ def normalize_bureaucratic_terms(source, translated):
         substitutions.append((r"\bжөнелтпе\s+құжат", "жүкқұжат"))
     if re.search(r"\bзаказчик\w*", source, re.IGNORECASE):
         substitutions.append((r"\bтапсырысшы\b", "тапсырыс беруші"))
+    if (re.search(r"\bответственност\w*", source, re.I)
+            and re.search(r"\bсолидарн\w*", source, re.I)
+            and not re.search(r"\bобщая\s+ответственность\b", source, re.I)):
+        substitutions.append((r"\bортақ(?=\s+жауапкершілік)", "ортақтасқан"))
+    if re.search(r"\bисполнительн\w+\s+документ\w*", source, re.I):
+        substitutions.append((r"\bатқару(?=\s+құжат)", "атқарушылық"))
+    if re.search(r"\bрассмотреть\s+ходатайство\s+по\s+существу\b", source, re.I):
+        substitutions.append((r"\bөтінішті(?=\s+мәні\s+бойынша\s+қара)", "өтінішхатты"))
+        if re.search(r"\bотзыва\s+основного\s+заявления\b", source, re.I):
+            substitutions.append((r"\bнегізгі\s+мәлімдемені(?=\s+қайтарып)", "негізгі өтінішті"))
+    if re.search(r"\bтенге\b", source, re.I):
+        substitutions.append((r"\bтеңгедан\b", "теңгеден"))
+        if re.search(r"\bпревышает\s+\d[\d \u00a0\u202f.,]*\s+тенге\b", source, re.I):
+            substitutions.append((r"\bтеңгеге(?=\s+ас(?:па|ады|қан|атын|ып|са))", "теңгеден"))
     for pattern, replacement in substitutions:
         def apply(prose):
             def substitute(match):

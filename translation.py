@@ -64,6 +64,10 @@ legal_terms = (
     (r"\bпросто[йяею]\b", r"тоқта(?:п|у|ған|са)|тұрып қал|іркіліс|жұмыс\w*\s+істеме|жұмыс\w*\s+үзіліс"),
     (r"\bне вправе\b", r"құқылы\s+емес|қақысы\s+жоқ|құқы\w*\s+жоқ"),
     (r"\bне освобождает\b", r"босатпай"),
+    (r"\b(?:ответственност\w+\s+солидарно|солидарн\w+\s+ответственност\w*)\b",
+     r"ортақтас\w*"),
+    (r"\bисполнительн\w+\s+документ\w*", r"атқарушылық\s+құжат"),
+    (r"\bрассмотреть\s+ходатайство\s+по\s+существу\b", r"өтінішхат"),
     (r"\bне означает\b", r"білдірмей|дегенді\s+білдірмей"),
     (r"\bне позднее\b", r"кешіктір|кеш\s+емес|дейін|кешігуге\s+болмай"),
     (r"\bне ранее\b", r"ерте|бұрын\s+емес"),
@@ -239,6 +243,25 @@ def missing_legal_terms(source, translation):
         if not re.search(rf"{percent}\s+(?:аспай|аспауы|артық\s+емес)|(?:ең\s+көбі|көп\s+дегенде)\s+{percent}",
                          translation, re.IGNORECASE):
             missing.append(limit[0])
+    # When both monetary bounds occur, their direction matters as much as the digits.
+    amount = r"\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?"
+    for interval in re.finditer(
+            rf"\bпревышает\s+({amount})\s+тенге\s*,\s*но\s+не\s+превышает\s+({amount})\s+тенге",
+            source, re.IGNORECASE):
+        if re.search(r"\bне\s+$", source[:interval.start()], re.IGNORECASE):
+            continue
+        lower, upper = (
+            r"(?<!\d)" + r"[.,]".join(map(re.escape, re.split(r"[.,]", re.sub(r"\s+", "", value))))
+            for value in interval.groups()
+        )
+        compact = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d)", "", translation)
+        currency = r"\s+теңгеден\s+"
+        lower_ok = re.search(rf"{lower}{currency}(?:ас(?:қан|ады|атын|са|ып)|артық|жоғары)(?!\s+(?:жоқ|емес))",
+                             compact, re.IGNORECASE)
+        upper_ok = re.search(rf"{upper}{currency}(?:аспа|артық\s+емес|жоғары\s+емес|асып\s+кетпе)",
+                             compact, re.IGNORECASE)
+        if not (lower_ok and upper_ok):
+            missing.append("проверить нижний и верхний денежные пределы")
     dates = inclusive_range.search(source)
     if dates and re.search(
         rf"{re.escape(dates[1])}[^.,;:]{{0,35}}{re.escape(dates[2])}[^.,;:]{{0,25}}(?:дейін|аралығында)",
