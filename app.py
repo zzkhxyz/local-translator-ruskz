@@ -42,6 +42,11 @@ def home():
     return FileResponse(Path(__file__).with_name("index.html"), media_type="text/html")
 
 
+@app.get("/ui.css", include_in_schema=False)
+def styles():
+    return FileResponse(Path(__file__).with_name("ui.css"), media_type="text/css")
+
+
 @app.get("/health")
 def health():
     ct2 = os.environ.get("TRANSLATOR_CT2_MODEL")

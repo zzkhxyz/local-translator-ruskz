@@ -37,6 +37,9 @@ class UnifiedApplication(unittest.TestCase):
         self.assertEqual(self.client.get("/pdf/health").status_code, 200)
         self.assertEqual(self.client.get("/pdf/").status_code, 200)
         self.assertIn("/pdf/v1/convert", self.client.get("/pdf/").text)
+        self.assertIn('href="/ui.css"', self.client.get("/").text)
+        self.assertIn('href="/ui.css"', self.client.get("/pdf/").text)
+        self.assertEqual(self.client.get("/ui.css").status_code, 200)
 
     def test_converter_shortcut_opens_same_service(self):
         with patch("sys.argv", ["launch.py", "--page", "pdf"]), \
