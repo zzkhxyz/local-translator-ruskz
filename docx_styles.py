@@ -1,5 +1,6 @@
 from collections import Counter
 from copy import deepcopy
+from itertools import groupby
 import re
 
 
@@ -26,10 +27,21 @@ def replace_paragraph_text(paragraph, result, equivalents):
 
     spans = []
     unresolved = False
-    for run in runs:
-        if style_key(run) == base_key:
-            continue
-        source = run.text.strip()
+    # Word may split a single styled label across XML runs during editing.
+    def highlights():
+        for key, group in groupby(runs, key=style_key):
+            if key == base_key:
+                continue
+            parts = list(group)
+            label = "".join(part.text for part in parts).strip()
+            if label.casefold() in equivalents:
+                yield parts[0], label
+            else:
+                for part in parts:
+                    if part.text.strip():
+                        yield part, part.text.strip()
+
+    for run, source in highlights():
         candidates = [equivalents.get(source.casefold(), source)]
         if date := re.fullmatch(r"(\d{2}\.\d{2}\.\d{4})(?:\s*г\.)?", source):
             candidates = [rf"{re.escape(date[1])}(?:\s+ж\.)?"]
@@ -61,3 +73,59 @@ def replace_paragraph_text(paragraph, result, equivalents):
         anchor.addnext(new._element)
         anchor = new._element
     return unresolved
+
+
+class WordFragment:
+    """A view into one paragraph between fixed layout controls."""
+
+    def __init__(self, paragraph, runs):
+        self._p = paragraph._p
+        self.part = paragraph.part
+        self.runs = runs
+        self._paragraph = paragraph
+
+    @property
+    def text(self):
+        return "".join(run.text for run in self.runs)
+
+    def add_run(self, text):
+        run = self._paragraph.add_run(text)
+        self.runs.append(run)
+        return run
+
+
+def word_fragments(paragraph):
+    """Keep tabs and line, page and column breaks in their original XML."""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.text.run import Run
+
+    if not paragraph._p.xpath("./w:r/w:tab | ./w:r/w:br | ./w:r/w:cr"):
+        yield paragraph
+        return
+    controls = {qn(tag) for tag in ("w:tab", "w:br", "w:cr")}
+    group = []
+    for run in paragraph.runs:
+        element = run._r
+        if not any(node.tag in controls for node in element):
+            group.append(run)
+            continue
+        parent = element.getparent()
+        # Split only mixed runs. Move the original break nodes, including attributes.
+        children = [node for node in element if node.tag != qn("w:rPr")]
+        for control, nodes in groupby(children, lambda node: node.tag in controls):
+            part = OxmlElement("w:r")
+            part.attrib.update(element.attrib)
+            if element.rPr is not None:
+                part.append(deepcopy(element.rPr))
+            part.extend(nodes)
+            element.addprevious(part)
+            if control:
+                if group:
+                    yield WordFragment(paragraph, group)
+                    group = []
+            else:
+                group.append(Run(part, paragraph))
+        parent.remove(element)
+    if group:
+        yield WordFragment(paragraph, group)

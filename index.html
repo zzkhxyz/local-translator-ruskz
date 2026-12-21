@@ -2,55 +2,70 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Перевод на казахский</title>
-<style>
-  * { box-sizing: border-box; }
-  body { background: #e9eff4; color: #182a40; font: 16px/1.5 "Segoe UI",sans-serif; margin: 0; }
-  main { margin: 7vh auto; width: min(940px, calc(100% - 32px)); }
-  h1 { font: bold clamp(32px, 6vw, 57px)/1.1 Georgia,serif; margin: 0 0 24px; }
-  form { background: white; border: 1px solid #a7b7c8; border-left: 6px solid #22558f; padding: clamp(14px, 4vw, 28px); }
-  .panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-  @media (max-width: 600px) { .panes { grid-template-columns: 1fr; } }
-  label { display: block; font-weight: 650; }
-  textarea { display: block; width: 100%; min-height: 220px; resize: vertical; margin-top: 6px; border: 1px solid #778da3; border-radius: 4px; padding: 12px; font: inherit; color: inherit; }
-  textarea[readonly] { background: #f3f7fb; }
-  button { margin: 14px 8px 0 0; padding: 8px 14px; font: inherit; border: 1px solid #22558f; border-radius: 4px; color: #22558f; background: white; }
-  button[type=submit] { color: white; background: #22558f; }
-  button:disabled { opacity: .55; }
-  :focus-visible { outline: 3px solid #ad4b16; outline-offset: 2px; }
-  #status { min-height: 24px; margin-bottom: 0; }
-  a { color: #22558f; }
-  #document-form { margin-top: 24px; }
-  #document-form h2 { margin: 0 0 12px; }
-  input[type=file] { display: block; max-width: 100%; margin-top: 8px; }
-  progress { width: 100%; }
-  [hidden] { display: none !important; }
-</style>
+<title>Тіл — Переводчик</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='9'%20fill='%23b8e9bc'/%3E%3Cpath%20d='M9%209h14v3h-5v11h-4V12H9z'%20fill='%2312321d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui.css">
+<body>
+<header class="app-header">
+  <a class="brand" href="/" aria-label="Тіл, главная">
+    <span class="brand-mark" aria-hidden="true">Т</span>
+    <span class="brand-copy"><strong>Тіл</strong><small>Документы</small></span>
+  </a>
+  <nav class="navigation" aria-label="Разделы">
+    <a href="/" aria-current="page">Переводчик</a>
+    <a href="/pdf/">PDF-конвертер</a>
+  </nav>
+  <span class="local-state">Локальный сервис</span>
+</header>
 <main>
-  <h1>Перевод на казахский</h1>
-  <form>
-    <div class="panes">
-      <label>Русский<textarea id="source" maxlength="60000" required placeholder="Вставьте текст до 60 000 символов"></textarea></label>
-      <label lang="kk">Қазақша<textarea id="result" lang="kk" readonly></textarea></label>
+  <div class="page-heading">
+    <div>
+      <h1>Переводчик</h1>
+      <p class="subtitle">С русского на казахский</p>
     </div>
-    <button type="submit">Перевести</button>
-    <button id="copy" type="button" disabled>Скопировать перевод</button>
+    <div class="mode-field">
+      <label for="mode">Режим перевода</label>
+      <select id="mode" aria-describedby="mode-note"><option value="">По умолчанию</option></select>
+      <p id="mode-note" class="mode-note">Для важных документов выбирайте строгий режим.</p>
+    </div>
+  </div>
+  <form aria-label="Перевести текст">
+    <div class="panes">
+      <div class="pane"><label for="source">Русский</label><textarea id="source" maxlength="60000" required placeholder="Вставьте текст до 60 000 символов"></textarea></div>
+      <div class="pane"><label for="result" lang="kk">Қазақша</label><textarea id="result" lang="kk" readonly placeholder="Перевод появится здесь"></textarea></div>
+    </div>
+    <div class="actions">
+      <button type="submit">Перевести</button>
+      <button id="copy" type="button" disabled>Скопировать перевод</button>
+    </div>
     <p id="status" role="status"></p>
   </form>
   <form id="document-form">
-    <h2>Перевести документ</h2>
-    <label for="document-file">DOCX или PDF с текстом</label>
-    <input id="document-file" type="file" accept=".docx,.pdf" required>
-    <p>До 10 МиБ. Для PDF можно сохранить расположение блоков.</p>
-    <label><input id="fixed-layout" type="checkbox"> Сохранить расположение блоков и скачать PDF</label>
-    <button type="submit">Перевести документ</button>
+    <div class="document-top">
+      <div><h2>Перевести документ</h2><p class="subtitle">DOCX или PDF с текстовым слоем, до 10 МиБ</p></div>
+    </div>
+    <div class="document-fields">
+      <div class="file-control">
+        <label for="document-file">Выбрать файл</label>
+        <input id="document-file" type="file" accept=".docx,.pdf" required>
+      </div>
+      <label class="check-label"><input id="fixed-layout" type="checkbox"> Сохранить расположение блоков PDF</label>
+    </div>
+    <div class="actions"><button type="submit">Перевести документ</button></div>
     <p id="document-status" role="status"></p>
     <progress id="document-progress" aria-label="Прогресс перевода" hidden></progress>
-    <a id="document-download" hidden>Скачать черновик в DOCX</a>
+    <a id="document-download" class="download" hidden>Скачать черновик в DOCX</a>
   </form>
-  <p><a href="/docs">Документация API</a></p>
+  <footer class="footer"><a href="/docs">Документация API</a></footer>
 </main>
 <script>
+  const mode = document.querySelector('#mode');
+  fetch('/health', {cache: 'no-store'}).then(r => r.json()).then(data => {
+    if (!data.modes?.length) return;
+    const names = {fast: 'Быстрый · CTranslate2', strict: 'Строгий · PyTorch'};
+    mode.replaceChildren(...data.modes.map(key => new Option(names[key], key)));
+    mode.value = data.modes.includes(data.default_mode) ? data.default_mode : data.modes[0];
+  }).catch(() => {});
   const form = document.querySelector('form');
   const source = document.querySelector('#source');
   const result = document.querySelector('#result');
@@ -66,7 +81,7 @@
       const response = await fetch('/v1/translate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: source.value})
+        body: JSON.stringify({text: source.value, mode: mode.value || undefined})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Проверьте текст и повторите попытку.');
@@ -118,6 +133,7 @@
     documentSubmit.disabled = true;
     try {
       const body = new FormData();
+      if (mode.value) body.append('mode', mode.value);
       body.append('file', documentFile.files[0]);
       if (fixedLayout.checked) body.append('layout', 'fixed');
       const task = await readJSON(await fetch('/v1/documents', {method: 'POST', body}));
@@ -155,4 +171,5 @@
     }
   });
 </script>
+</body>
 </html>

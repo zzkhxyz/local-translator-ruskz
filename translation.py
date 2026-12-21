@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from collections import Counter, OrderedDict
 from functools import lru_cache
 import json
@@ -8,7 +10,7 @@ from threading import Lock
 
 from fastapi import HTTPException
 from razdel import sentenize
-from legal_forms import fixed_legal_label, normalize_bureaucratic_terms
+from legal_forms import waybill, fixed_legal_label, normalize_bureaucratic_terms
 from technical_text import (
     NAMED_ACRONYMS, TECHNICAL_FIELDS, acronym_case, canonical_reference, expand_acronym_context,
     expand_technical_shorthand, fixed_technical_label, literal_fields, localize_reference, map_unprotected,
@@ -39,11 +41,22 @@ latin_word = re.compile(r"\b[A-Za-z]{3,}\b")
 mixed_script_word = re.compile(
     r"\b(?=[^\W\d_]*[A-Za-z])(?=[^\W\d_]*[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі])[^\W\d_]+\b"
 )
-repeat_phrase = re.compile(r"(?<!\w)(\w+\s+\w+\s+\w+)(?:\s+\1){2,}\b", re.IGNORECASE)
+repeat_phrase = re.compile(
+    r"(?<!\w)([^\W\d_]+(?:\s+[^\W\d_]+){0,5})(?:[,;.!?]?\s+\1){2,}\b"
+    r"|(?<!\w)(\w+\s+\w+\s+\w+)(?:\s+\2){2,}\b",
+    re.IGNORECASE,
+)
 mixed_word = re.compile(r"\b[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІіIi]+\b")
 sentence_end = re.compile(r"""[.!?…][»”"')\]]*$|[»”]$""")
 incomplete_sentence = "пропущен конец предложения"
 legal_terms = (
+    (r"(?<!не )\bзапрещен[аоы]?\b|(?<!не )\bзапрещается\b", r"тыйым\s+сал(?!ынба|ма)|рұқсат\s+етілм|жол\s+берілм|болмайды"),
+    (r"\bне\s+подписывайте\b", r"қол\s+қойма|қол\s+қоюға\s+болмай"),
+    (r"\bне\s+отправляйте\b", r"жіберме|жолдама|жөнелтпе|жіберуге\s+болмай"),
+    (r"\bне\s+обязан[аоы]?\b", r"міндетті\s+емес|міндеті\s+жоқ"),
+    (r"(?<!не )\bвправе\b", r"\bқұқылы\b(?!\s+емес)|құқы\w*\s+бар|қақысы\s+бар"),
+    (r"\bне\s+подлеж(?:ит|ат)\s+разглашению\b", r"жария\s+етілме|жариялауға\s+болмай|жария\s+етуге\s+жатпай|ашылма"),
+
     (r"\bзадолженност\w*", r"берешек|берешег|қарыз|борыш"),
     (r"\bсудебн\w+\s+расход\w*", r"сот\w*\s+шығы[нс]"),
     (r"\bсанкци\w*", r"санкци\w*"),
@@ -51,6 +64,10 @@ legal_terms = (
     (r"\bпросто[йяею]\b", r"тоқта(?:п|у|ған|са)|тұрып қал|іркіліс|жұмыс\w*\s+істеме|жұмыс\w*\s+үзіліс"),
     (r"\bне вправе\b", r"құқылы\s+емес|қақысы\s+жоқ|құқы\w*\s+жоқ"),
     (r"\bне освобождает\b", r"босатпай"),
+    (r"\b(?:ответственност\w+\s+солидарно|солидарн\w+\s+ответственност\w*)\b",
+     r"ортақтас\w*"),
+    (r"\bисполнительн\w+\s+документ\w*", r"атқарушылық\s+құжат"),
+    (r"\bрассмотреть\s+ходатайство\s+по\s+существу\b", r"өтінішхат"),
     (r"\bне означает\b", r"білдірмей|дегенді\s+білдірмей"),
     (r"\bне позднее\b", r"кешіктір|кеш\s+емес|дейін|кешігуге\s+болмай"),
     (r"\bне ранее\b", r"ерте|бұрын\s+емес"),
@@ -88,12 +105,48 @@ def _normalize_prose(text):
     return re.sub(r"(?<=[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі])\.(?=\d{2}\.\d{2}\.\d{4})", ". ", text)
 
 
-@lru_cache(maxsize=1)
-def load_engine():
-    phrase_cache.clear()
+_mode = ContextVar("translation_mode", default=None)
+
+
+def fast_path():
+    configured = os.environ.get("TRANSLATOR_CT2_MODEL")
+    return Path(configured) if configured else model_path.with_name("model-ct2-int8")
+
+
+def default_mode():
+    return "fast" if os.environ.get("TRANSLATOR_CT2_MODEL") else "strict"
+
+
+def available_modes():
+    modes = []
+    if (model_path / "model.safetensors").is_file():
+        modes.append("strict")
+    if not os.environ.get("TRANSLATOR_ADAPTER") and (fast_path() / "model.bin").is_file():
+        modes.append("fast")
+    return modes
+
+
+@contextmanager
+def translation_mode(mode=None):
+    selected = mode or default_mode()
+    if selected not in available_modes():
+        raise HTTPException(503, "Выбранная модель недоступна. Проверьте локальные файлы и адаптер.")
+    token = _mode.set(selected)
+    try:
+        yield selected
+    finally:
+        _mode.reset(token)
+
+
+@lru_cache(maxsize=2)
+def load_engine(mode=None):
+    fast = (mode or default_mode()) == "fast"
+    for key in list(phrase_cache):
+        if isinstance(key, tuple) == fast:
+            del phrase_cache[key]
     threads = runtime_limit("TRANSLATOR_THREADS", 2, 8)
-    ct2_path = os.environ.get("TRANSLATOR_CT2_MODEL")
-    if ct2_path:
+    if fast:
+        ct2_path = str(fast_path())
         if os.environ.get("TRANSLATOR_ADAPTER"):
             raise HTTPException(503, "Для CTranslate2 укажите модель с уже объединёнными весами.")
         import ctranslate2
@@ -133,7 +186,8 @@ def runtime_limit(name, default, limit, *, minimum=1):
 
 def ready_engine():
     with engine_load_lock:
-        return load_engine()
+        selected = _mode.get()
+        return load_engine(selected) if selected and selected != default_mode() else load_engine()
 
 
 def numeric_fields(text):
@@ -179,6 +233,8 @@ def missing_legal_terms(source, translation):
     missing = [match.group() for pattern, equivalent in legal_terms
                if (match := re.search(pattern, source, re.IGNORECASE))
                and not re.search(equivalent, translation, re.IGNORECASE)]
+    if waybill(source) and not re.search(r"\bжүкқұжат", translation, re.IGNORECASE):
+        missing.append("накладная")
     if re.search(r"\bштрафн\w+\s+санкци\w*", source, re.IGNORECASE) and re.search(r"\bайыппұл", translation, re.IGNORECASE):
         missing = [term for term in missing if not term.casefold().startswith("санкци")]
     for limit in re.finditer(r"\bне\s+более\s+(\d+(?:[.,]\d+)?)\s*(?:%|процент\w*\b)", source, re.IGNORECASE):
@@ -187,6 +243,25 @@ def missing_legal_terms(source, translation):
         if not re.search(rf"{percent}\s+(?:аспай|аспауы|артық\s+емес)|(?:ең\s+көбі|көп\s+дегенде)\s+{percent}",
                          translation, re.IGNORECASE):
             missing.append(limit[0])
+    # When both monetary bounds occur, their direction matters as much as the digits.
+    amount = r"\d+(?:[ \u00a0\u202f]\d{3})*(?:[.,]\d+)?"
+    for interval in re.finditer(
+            rf"\bпревышает\s+({amount})\s+тенге\s*,\s*но\s+не\s+превышает\s+({amount})\s+тенге",
+            source, re.IGNORECASE):
+        if re.search(r"\bне\s+$", source[:interval.start()], re.IGNORECASE):
+            continue
+        lower, upper = (
+            r"(?<!\d)" + r"[.,]".join(map(re.escape, re.split(r"[.,]", re.sub(r"\s+", "", value))))
+            for value in interval.groups()
+        )
+        compact = re.sub(r"(?<=\d)[ \u00a0\u202f](?=\d)", "", translation)
+        currency = r"\s+теңгеден\s+"
+        lower_ok = re.search(rf"{lower}{currency}(?:ас(?:қан|ады|атын|са|ып)|артық|жоғары)(?!\s+(?:жоқ|емес))",
+                             compact, re.IGNORECASE)
+        upper_ok = re.search(rf"{upper}{currency}(?:аспа|артық\s+емес|жоғары\s+емес|асып\s+кетпе)",
+                             compact, re.IGNORECASE)
+        if not (lower_ok and upper_ok):
+            missing.append("проверить нижний и верхний денежные пределы")
     dates = inclusive_range.search(source)
     if dates and re.search(
         rf"{re.escape(dates[1])}[^.,;:]{{0,35}}{re.escape(dates[2])}[^.,;:]{{0,25}}(?:дейін|аралығында)",
@@ -437,11 +512,14 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                                        if page_number[2] else f"{page_number[1]}-бет")
         pieces = [piece for piece in pieces if piece not in translations]
     cache_size = runtime_limit("TRANSLATOR_CACHE_SIZE", 0, 8192, minimum=0) if sentencewise else 0
+    def cache_key(text):
+        return ("fast", text) if (_mode.get() or default_mode()) == "fast" else text
+
     if cache_size:
         for piece in pieces:
-            if piece in phrase_cache:
-                translations[piece] = phrase_cache[piece]
-                phrase_cache.move_to_end(piece)
+            if cache_key(piece) in phrase_cache:
+                translations[piece] = phrase_cache[cache_key(piece)]
+                phrase_cache.move_to_end(cache_key(piece))
         pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
     invalid = set()
@@ -468,7 +546,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                     if (len(source) + len(result) <= 4096 and source not in invalid
                             and result != source and protected_fields(source) == protected_fields(result)
                             and not quality_issues(source, result)):
-                        phrase_cache[source] = result
+                        phrase_cache[cache_key(source)] = result
                 while len(phrase_cache) > cache_size:
                     phrase_cache.popitem(last=False)
         progress(min(offset + len(batch), len(pieces)), len(pieces))
