@@ -22,6 +22,16 @@ class CliError(Exception):
 
 def _read_text(path):
     data = Path(path).read_bytes()
+    # cp1251 «читает» почти любые байты: без этой проверки UTF-16 прошёл бы необезличенным
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            text = data.decode("utf-16")
+        except UnicodeDecodeError:
+            text = "\0"
+        if "\0" not in text:
+            return text, "utf-16"
+    if b"\0" in data:
+        raise CliError("Неподдерживаемая кодировка (нужна UTF-8, UTF-16 с BOM или Windows-1251).")
     for encoding in ("utf-8-sig" if data.startswith(b"\xef\xbb\xbf") else "utf-8", "cp1251"):
         try:
             return data.decode(encoding), encoding
@@ -91,7 +101,7 @@ def mask(args):
         contacts = {}  # оригинальная ссылка -> заглушка
         for (name, rel), spans in zip(links, planned[len(segments):]):
             target = rel.get("Target")
-            if target.lower().startswith(("mailto:", "tel:")):
+            if target.lower().startswith(("mailto:", "tel:", "file:", "\\\\")):
                 rel.set("Target", contacts.setdefault(target, f"{REMOVED_LINK}{len(contacts) + 1}"))
                 doc.touch(name)
             elif spans:

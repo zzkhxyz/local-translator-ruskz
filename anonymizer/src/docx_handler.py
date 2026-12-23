@@ -15,7 +15,21 @@ XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
 _PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
 _PARAGRAPHS = (f"{{{W}}}p", f"{{{A}}}p")
-_TEXT = {f"{{{W}}}t", f"{{{W}}}delText", f"{{{A}}}t"}
+M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture"
+WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+_TEXT = {f"{{{W}}}t", f"{{{W}}}delText", f"{{{A}}}t", f"{{{M}}}t"}
+# тег -> атрибуты с пользовательским текстом вне абзацев
+_ATTRIBUTES = {
+    f"{{{W}}}docVar": (f"{{{W}}}val",),
+    f"{{{W}}}listItem": (f"{{{W}}}displayText", f"{{{W}}}value"),
+    f"{{{W}}}alias": (f"{{{W}}}val",),
+    f"{{{W}}}tag": (f"{{{W}}}val",),
+    f"{{{W}}}default": (f"{{{W}}}val",),
+    "{urn:schemas-microsoft-com:vml}textpath": ("string",),
+    f"{{{WP}}}docPr": ("name",),
+    f"{{{PIC}}}cNvPr": ("name",),
+}
 _INSTR = {f"{{{W}}}instrText", f"{{{W}}}delInstrText"}
 _BREAKS = {f"{{{W}}}tab": "\t", f"{{{W}}}br": "\n", f"{{{W}}}cr": "\n", f"{{{A}}}br": "\n"}
 _METADATA = {
@@ -118,7 +132,7 @@ class Docx:
                     streams.setdefault((paragraph, node.tag in _INSTR), []).append(node)
             found += [(name, TextRun(nodes)) for nodes in streams.values()]
             for element in root.iter(etree.Element):
-                for attr in ("descr", "title", f"{{{W}}}instr"):
+                for attr in ("descr", "title", f"{{{W}}}instr", *_ATTRIBUTES.get(element.tag, ())):
                     if element.get(attr):
                         found.append((name, Attribute(element, attr)))
                 # данные контент-контролов и кэш диаграмм живут вне абзацев

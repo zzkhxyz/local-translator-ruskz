@@ -168,3 +168,33 @@ class Anonymization(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemovedPagesDoNotSurvive(unittest.TestCase):
+    def test_linked_page_is_really_removed(self):
+        from pypdf import PdfWriter
+        from pypdf.annotations import Link
+
+        import page_tools
+
+        writer = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf("keep", "SECRET"))))
+        writer.add_annotation(0, Link(rect=(0, 0, 50, 50), target_page_index=1))
+        buffer = io.BytesIO()
+        writer.write(buffer)
+
+        def streams(data):
+            reader = PdfReader(io.BytesIO(data))
+            found = b""
+            for number in range(1, reader.trailer["/Size"]):
+                item = reader.get_object(number)
+                if hasattr(item, "get_data"):
+                    found += item.get_data()
+            return found
+
+        for operation, pages in [("delete", "2"), ("extract", "1"), ("split", "1")]:
+            with self.subTest(operation):
+                data, kind = page_tools.run(operation, [buffer.getvalue()], pages=pages)
+                if kind == "zip":
+                    data = ZipFile(io.BytesIO(data)).read("part-001.pdf")
+                self.assertIn(b"keep", streams(data))
+                self.assertNotIn(b"SECRET", streams(data))

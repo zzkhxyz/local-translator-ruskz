@@ -60,9 +60,18 @@ def save(writer):
 
 
 def pick(reader, numbers):
+    # Ссылка на выброшенную страницу тянет её в результат вместе с текстом,
+    # поэтому в отдельной копии такие объекты сначала очищаются.
+    source = PdfReader(io.BytesIO(reader.stream.getvalue()))
+    if source.is_encrypted:
+        source.decrypt("")
+    keep = set(numbers)
+    for index, page in enumerate(source.pages, 1):
+        if index not in keep:
+            page.indirect_reference.get_object().clear()
     writer = PdfWriter()
     for number in numbers:
-        writer.add_page(reader.pages[number - 1])
+        writer.add_page(source.pages[number - 1])
     return save(writer)
 
 

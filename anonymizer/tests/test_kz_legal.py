@@ -289,3 +289,47 @@ def test_document_numbers(text):
     masked, mapping = engine.Anonymizer().anonymize(text)
     assert "[[CONTRACT_NO_1]]" in masked
     assert engine.deanonymize(masked, mapping) == text
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8", "cp1251"])
+def test_text_encodings_are_masked(tmp_path, monkeypatch, encoding):
+    monkeypatch.setenv("LEGAL_ANON_PASSWORD", "secret")
+    source = tmp_path / "a.txt"
+    source.write_bytes("ИИН 900515300123".encode(encoding))
+    assert main(["mask", str(source)]) == 0
+    assert (tmp_path / "a.masked.txt").read_bytes().decode(encoding) == "ИИН [[IIN_1]]"
+
+
+def test_binary_like_text_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("LEGAL_ANON_PASSWORD", "secret")
+    source = tmp_path / "a.txt"
+    source.write_bytes("ИИН 900515300123".encode("utf-16-le"))
+    assert main(["mask", str(source)]) == 1
+    assert not (tmp_path / "a.masked.txt").exists()
+
+
+def test_docx_hidden_places_are_masked(tmp_path, monkeypatch):
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    monkeypatch.setenv("LEGAL_ANON_PASSWORD", "secret")
+    source = tmp_path / "a.docx"
+    document = docx.Document()
+    document.add_paragraph("Текст")
+    settings = document.settings.element
+    settings.append(parse_xml(f'<w:docVars {nsdecls("w")}><w:docVar w:name="x" w:val="ИИН 900515300123"/></w:docVars>'))
+    body = document.element.body
+    body.insert(0, parse_xml(
+        f'<w:sdt {nsdecls("w")}><w:sdtPr><w:alias w:val="Иванов И.И."/><w:dropDownList>'
+        '<w:listItem w:displayText="Петров П.П." w:value="900515300124"/></w:dropDownList></w:sdtPr>'
+        "<w:sdtContent><w:p/></w:sdtContent></w:sdt>"))
+    body.insert(0, parse_xml(
+        f'<w:p {nsdecls("w")} xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" '
+        'xmlns:v="urn:schemas-microsoft-com:vml"><m:oMath><m:r><m:t>900515300125</m:t></m:r></m:oMath>'
+        '<w:r><w:pict><v:shape><v:textpath string="Сидоров С.С."/></v:shape></w:pict></w:r></w:p>'))
+    document.part.relate_to("file:///C:/Users/nurlan.a/t.dotx", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate", is_external=True)
+    document.save(source)
+    assert main(["mask", str(source)]) == 0
+    xml = _all_xml(tmp_path / "a.masked.docx")
+    for secret in ["90051530012", "Иванов", "Петров", "Сидоров", "nurlan"]:
+        assert secret not in xml, secret
