@@ -10,6 +10,7 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+import anonymizer_service
 import pdf_converter
 from translation import available_modes, default_mode, translation_mode, load_engine, missing_legal_terms, model_path, protected_fields, translate_paragraphs
 
@@ -174,4 +175,5 @@ def download_document(key: str):
 
 
 pdf_converter.job_slot = job
+app.include_router(anonymizer_service.router)
 app.mount("/pdf", pdf_converter.app, name="pdf")

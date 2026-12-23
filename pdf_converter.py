@@ -17,6 +17,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 import pypdfium2 as pdfium
 
+import page_tools
+
 app = FastAPI(title="Portal PDF Converter", version="1.0.0")
 job_slot = Semaphore(1)
 max_upload = 25 * 1024 * 1024
@@ -216,6 +218,26 @@ def convert(
         return extract_text(reader, target)
     except (UnidentifiedImageError, PdfReadError, Image.DecompressionBombError, pdfium.PdfiumError) as error:
         raise HTTPException(422, "Invalid or unsupported input file.") from error
+    finally:
+        job_slot.release()
+
+
+@app.post("/v1/pages")
+def edit_pages(
+    files: Annotated[list[UploadFile], File()],
+    operation: Annotated[Literal[page_tools.OPERATIONS], Form()],
+    pages: Annotated[str, Form(max_length=1000)] = "",
+    angle: Annotated[int, Form()] = 90,
+    text: Annotated[str, Form(max_length=60)] = "",
+    password: Annotated[str, Form(max_length=128)] = "",
+):
+    if not job_slot.acquire(blocking=False):
+        raise HTTPException(429, "Converter is busy. Try again shortly.")
+    try:
+        data = [content for _, content in read_uploads(files)]
+        return output(*page_tools.run(operation, data, pages=pages, angle=angle, text=text, password=password))
+    except (PdfReadError, ValueError) as error:
+        raise HTTPException(422, "Не удалось прочитать PDF.") from error
     finally:
         job_slot.release()
 

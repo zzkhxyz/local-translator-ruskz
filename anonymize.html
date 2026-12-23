@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Тіл — Обезличивание</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314503c%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui.css">
+<body>
+<header class="app-header">
+  <a class="brand" href="/" aria-label="Тіл, главная">
+    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314503c%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E" alt="">
+    <span class="brand-copy"><strong>Тіл</strong><small>Документы</small></span>
+  </a>
+  <nav class="navigation" aria-label="Разделы">
+    <a href="/">Переводчик</a>
+    <a href="/pdf/">PDF-конвертер</a>
+    <a href="/anonymize/" aria-current="page">Обезличивание</a>
+  </nav>
+  <span class="local-state">Локальный сервис</span>
+</header>
+<main class="converter-main">
+  <div class="page-heading"><div><h1>Обезличивание</h1><p class="subtitle">Персональные данные и реквизиты заменяются метками на этом компьютере</p></div></div>
+  <form id="mask" class="stacked">
+    <h2>Обезличить</h2>
+    <label class="field">Документ DOCX, TXT или MD, до 10 МиБ<input name="file" type="file" accept=".docx,.txt,.md" required></label>
+    <label class="field">Пароль vault, не короче 8 знаков<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+    <label class="field">Свой словарь, по одному значению в строке (необязательно)<textarea name="terms" maxlength="20000"></textarea></label>
+    <div class="actions"><button type="submit">Обезличить</button></div>
+    <p class="note">Пароль восстановить нельзя. Перед отправкой в нейросеть просмотрите результат: часть данных может остаться</p>
+    <p role="status"></p>
+    <a class="download" hidden>Скачать файл и vault (ZIP)</a>
+  </form>
+  <form id="unmask" class="stacked">
+    <h2>Восстановить</h2>
+    <label class="field">Документ или ответ нейросети<input name="file" type="file" accept=".docx,.txt,.md" required></label>
+    <label class="field">Файл vault<input name="vault" type="file" accept=".vault" required></label>
+    <label class="field">Пароль vault<input name="password" type="password" required autocomplete="off"></label>
+    <label class="check-label"><input name="restore_meta" type="checkbox" value="true"> Вернуть авторов правок и ссылки mailto: и tel: (только DOCX)</label>
+    <div class="actions"><button type="submit">Восстановить</button></div>
+    <p role="status"></p>
+    <a class="download" hidden>Скачать восстановленный файл</a>
+  </form>
+</main>
+<script>
+  for (const form of document.querySelectorAll('form')) {
+    const button = form.querySelector('button');
+    const status = form.querySelector('[role=status]');
+    const link = form.querySelector('.download');
+    const reset = () => {
+      if (link.href) URL.revokeObjectURL(link.href);
+      link.removeAttribute('href');
+      link.hidden = true;
+      status.textContent = '';
+      status.className = '';
+    };
+    form.addEventListener('change', reset);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      reset();
+      const body = new FormData(form);
+      button.disabled = true;
+      status.textContent = 'Обрабатываю…';
+      try {
+        const response = await fetch('/anonymize/v1/' + form.id, {method: 'POST', body});
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Проверьте файл и поля.');
+        }
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'result';
+        link.hidden = false;
+        status.textContent = 'Готово.\n' + decodeURIComponent(response.headers.get('X-Notes') || '');
+      } catch (error) {
+        status.className = 'error';
+        status.textContent = error instanceof TypeError ? 'Нет связи с локальным сервисом.' : error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+</script>
+</body>
+</html>
