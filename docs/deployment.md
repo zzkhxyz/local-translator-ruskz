@@ -68,12 +68,12 @@ python train_lora.py --model model --data training-faithfulness.json --correctio
 
 В конце обучения скрипт запускает автотесты и проверяет реальный пайплайн на примерах из `technical-validation.json` и отдельной контрольной выборке. Регрессия в пройденном контрольном примере, потеря реквизитов или падение chrF блокируют выпуск. Адаптер сохраняется для диагностики, а результат проверки записывается в `release-gate.json`. Решение о включении адаптера принимайте после проверки этого отчёта и вычитки документов. Разделяйте рабочие документы целиком между обучением и контролем.
 
-## CTranslate2 INT8
+## CTranslate2 (основной движок)
 
 ```powershell
 python -m pip install -r requirements-ct2.txt -r requirements-training.txt
-python export_ct2.py --model model --output model-ct2
+python export_ct2.py --model model
 python validate_release.py --model model --ct2 model-ct2 --output ct2-release-gate.json
 ```
 
-Для экспорта действующего LoRA добавьте `--adapter` к команде экспорта и `--baseline-adapter` с тем же путём к проверке. Если проверка пройдена, укажите абсолютный путь к экспорту в `TRANSLATOR_CT2_MODEL`. Параллельно задавать `TRANSLATOR_ADAPTER` при запуске CTranslate2 нельзя, так как он использует уже объединённые веса. В Compose задайте `TRANSLATOR_WITH_CT2=1`, `MODEL_DIR` с путём к экспорту на сервере и `TRANSLATOR_CT2_MODEL=/models/kazrush`. Для возврата к PyTorch очистите `TRANSLATOR_CT2_MODEL` и укажите исходный каталог модели.
+Для экспорта действующего LoRA добавьте `--adapter` к команде экспорта и `--baseline-adapter` с тем же путём к проверке. Если проверка пройдена, укажите абсолютный путь к экспорту в `TRANSLATOR_CT2_MODEL`. Параллельно задавать `TRANSLATOR_ADAPTER` при запуске CTranslate2 нельзя, так как он использует уже объединённые веса. В Compose задайте `TRANSLATOR_WITH_CT2=1`, `MODEL_DIR` с путём к экспорту на сервере и `TRANSLATOR_CT2_MODEL=/models/kazrush`. Для возврата к PyTorch очистите `TRANSLATOR_CT2_MODEL`, задайте `TRANSLATOR_BACKEND=pytorch` и укажите исходный каталог модели.

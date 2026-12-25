@@ -5,6 +5,7 @@ venv/
 .env
 .env.*
 model/
+model-ct2/
 models/
 adapter/
 run-*/

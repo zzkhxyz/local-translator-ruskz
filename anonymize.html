@@ -1,65 +1,115 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Тіл — Обезличивание</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314503c%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314765b%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/ui.css">
 <body>
 <header class="app-header">
   <a class="brand" href="/" aria-label="Тіл, главная">
-    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314503c%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E" alt="">
-    <span class="brand-copy"><strong>Тіл</strong><small>Документы</small></span>
+    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314765b%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E" alt="">
+    <strong>Тіл</strong>
   </a>
   <nav class="navigation" aria-label="Разделы">
     <a href="/">Переводчик</a>
     <a href="/pdf/">PDF-конвертер</a>
     <a href="/anonymize/" aria-current="page">Обезличивание</a>
   </nav>
-  <span class="local-state">Локальный сервис</span>
+  <span class="local-state">Работает на этом компьютере</span>
 </header>
-<main class="converter-main">
-  <div class="page-heading"><div><h1>Обезличивание</h1><p class="subtitle">Персональные данные и реквизиты заменяются метками на этом компьютере</p></div></div>
-  <form id="mask" class="stacked">
-    <h2>Обезличить</h2>
-    <label class="field">Документ DOCX, TXT или MD, до 10 МиБ<input name="file" type="file" accept=".docx,.txt,.md" required></label>
-    <label class="field">Пароль vault, не короче 8 знаков<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
-    <label class="field">Свой словарь, по одному значению в строке (необязательно)<textarea name="terms" maxlength="20000"></textarea></label>
-    <div class="actions"><button type="submit">Обезличить</button></div>
-    <p class="note">Пароль восстановить нельзя. Перед отправкой в нейросеть просмотрите результат: часть данных может остаться</p>
-    <p role="status"></p>
-    <a class="download" hidden>Скачать файл и vault (ZIP)</a>
+<main class="narrow">
+  <div class="page-heading">
+    <h1>Обезличивание</h1>
+    <p class="subtitle">Заменяет персональные данные и реквизиты метками, а потом возвращает их обратно</p>
+  </div>
+  <div class="tabs" role="tablist" aria-label="Действие">
+    <button type="button" role="tab" id="tab-mask" aria-controls="mask" aria-selected="true">1. Обезличить</button>
+    <button type="button" role="tab" id="tab-unmask" aria-controls="unmask" aria-selected="false">2. Восстановить</button>
+  </div>
+  <form id="mask" class="card stacked" role="tabpanel" aria-labelledby="tab-mask">
+    <label class="field">Документ<input name="file" type="file" accept=".docx,.txt,.md" required><small>DOCX, TXT или MD, до 10 МиБ</small></label>
+    <label class="field">Придумайте пароль<input name="password" type="password" minlength="8" required autocomplete="new-password"><small>Не короче 8 знаков. Восстановить забытый пароль нельзя</small></label>
+    <label class="field">Повторите пароль<input name="repeat" type="password" required autocomplete="new-password"></label>
+    <label class="check"><input type="checkbox" class="show"> Показать пароли</label>
+    <label class="field">Что ещё скрыть (необязательно)<textarea name="terms" maxlength="20000" placeholder="Название проекта&#10;Фамилия"></textarea><small>По одному значению в строке</small></label>
+    <div class="actions"><button class="btn btn-primary" type="submit" disabled>Обезличить</button><a class="btn download" hidden>Скачать архив (ZIP)</a><span class="hint need"></span></div>
+    <p class="message" role="status"></p>
+    <p class="hint">В архиве две части: обезличенный документ и файл vault. Нейросети отправляйте только документ, vault и пароль оставьте у себя. Перед отправкой просмотрите документ: часть данных может остаться</p>
   </form>
-  <form id="unmask" class="stacked">
-    <h2>Восстановить</h2>
-    <label class="field">Документ или ответ нейросети<input name="file" type="file" accept=".docx,.txt,.md" required></label>
-    <label class="field">Файл vault<input name="vault" type="file" accept=".vault" required></label>
-    <label class="field">Пароль vault<input name="password" type="password" required autocomplete="off"></label>
-    <label class="check-label"><input name="restore_meta" type="checkbox" value="true"> Вернуть авторов правок и ссылки mailto: и tel: (только DOCX)</label>
-    <div class="actions"><button type="submit">Восстановить</button></div>
-    <p role="status"></p>
-    <a class="download" hidden>Скачать восстановленный файл</a>
+  <form id="unmask" class="card stacked" role="tabpanel" aria-labelledby="tab-unmask" hidden>
+    <label class="field">Документ с метками или ответ нейросети<input name="file" type="file" accept=".docx,.txt,.md" required></label>
+    <label class="field">Файл vault из архива<input name="vault" type="file" accept=".vault" required></label>
+    <label class="field">Пароль<input name="password" type="password" required autocomplete="off"></label>
+    <label class="check"><input type="checkbox" class="show"> Показать пароль</label>
+    <label class="check"><input name="restore_meta" type="checkbox" value="true"> Вернуть авторов правок и ссылки на почту и телефон (только DOCX)</label>
+    <div class="actions"><button class="btn btn-primary" type="submit" disabled>Восстановить</button><a class="btn download" hidden>Скачать восстановленный файл</a><span class="hint need"></span></div>
+    <p class="message" role="status"></p>
   </form>
 </main>
 <script>
+  const tabs = document.querySelectorAll('[role=tab]');
+  const choose = tab => tabs.forEach(other => {
+    other.setAttribute('aria-selected', other === tab);
+    other.tabIndex = other === tab ? 0 : -1;
+    document.getElementById(other.getAttribute('aria-controls')).hidden = other !== tab;
+  });
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => choose(tab));
+    tab.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      const next = [...tabs].find(other => other !== tab);
+      choose(next);
+      next.focus();
+    });
+  });
+  choose(tabs[0]);
+
   for (const form of document.querySelectorAll('form')) {
-    const button = form.querySelector('button');
+    const button = form.querySelector('[type=submit]');
     const status = form.querySelector('[role=status]');
     const link = form.querySelector('.download');
-    const reset = () => {
+    const label = button.textContent;
+    const passwords = form.querySelectorAll('input[type=password]');
+    let busy = false;
+    const say = (text, kind = '') => { status.textContent = text; status.className = 'message ' + kind; };
+    const missing = () => {
+      const {file, vault, password, repeat} = form.elements;
+      if (!file.files.length) return 'Сначала выберите документ';
+      if (file.files[0].size > 10 * 1024 * 1024) return 'Документ больше 10 МиБ';
+      if (vault && !vault.files.length) return 'Выберите файл vault';
+      if (!password.value) return 'Введите пароль';
+      if (repeat && password.value.length < 8) return 'Пароль должен быть не короче 8 знаков';
+      if (repeat && repeat.value !== password.value) return 'Пароли не совпадают';
+      return '';
+    };
+    const refresh = () => {
+      const reason = missing();
+      button.disabled = busy || !!reason;
+      form.querySelector('.need').textContent = busy ? '' : reason;
+    };
+    const changed = event => {
+      if (event.target.classList.contains('show')) {
+        passwords.forEach(input => input.type = event.target.checked ? 'text' : 'password');
+        return;
+      }
       if (link.href) URL.revokeObjectURL(link.href);
       link.removeAttribute('href');
       link.hidden = true;
-      status.textContent = '';
-      status.className = '';
+      say('');
+      refresh();
     };
-    form.addEventListener('change', reset);
+    form.addEventListener('input', changed);
+    form.addEventListener('change', changed);
     form.addEventListener('submit', async event => {
       event.preventDefault();
-      reset();
+      if (busy || missing()) return;
       const body = new FormData(form);
-      button.disabled = true;
-      status.textContent = 'Обрабатываю…';
+      body.delete('repeat');
+      busy = true;
+      button.textContent = 'Обрабатываем…';
+      refresh();
+      say('Обрабатываем документ…', 'busy');
       try {
         const response = await fetch('/anonymize/v1/' + form.id, {method: 'POST', body});
         if (!response.ok) {
@@ -69,14 +119,17 @@
         link.href = URL.createObjectURL(await response.blob());
         link.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'result';
         link.hidden = false;
-        status.textContent = 'Готово.\n' + decodeURIComponent(response.headers.get('X-Notes') || '');
+        const notes = decodeURIComponent(response.headers.get('X-Notes') || '');
+        say('Готово.\n' + notes, /ВНИМАНИЕ|Уникальных значений: 0\b/.test(notes) ? 'warn' : '');
       } catch (error) {
-        status.className = 'error';
-        status.textContent = error instanceof TypeError ? 'Нет связи с локальным сервисом.' : error.message;
+        say(error instanceof TypeError ? 'Нет связи с локальным сервисом.' : error.message, 'error');
       } finally {
-        button.disabled = false;
+        busy = false;
+        button.textContent = label;
+        refresh();
       }
     });
+    refresh();
   }
 </script>
 </body>

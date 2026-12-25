@@ -1,122 +1,173 @@
 <!doctype html>
 <html lang="ru">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Тіл — Переводчик</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314503c%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314765b%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/ui.css">
 <body>
 <header class="app-header">
   <a class="brand" href="/" aria-label="Тіл, главная">
-    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314503c%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E" alt="">
-    <span class="brand-copy"><strong>Тіл</strong><small>Документы</small></span>
+    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314765b%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E" alt="">
+    <strong>Тіл</strong>
   </a>
   <nav class="navigation" aria-label="Разделы">
     <a href="/" aria-current="page">Переводчик</a>
     <a href="/pdf/">PDF-конвертер</a>
     <a href="/anonymize/">Обезличивание</a>
   </nav>
-  <span class="local-state">Локальный сервис</span>
+  <span class="local-state">Работает на этом компьютере</span>
 </header>
 <main>
   <div class="page-heading">
-    <div>
-      <h1>С русского на казахский</h1>
-      <p class="subtitle">Тексты и документы обрабатываются на этом компьютере</p>
-    </div>
-    <div class="mode-field">
-      <label for="mode">Режим перевода</label>
-      <select id="mode" aria-describedby="mode-note"><option value="">По умолчанию</option></select>
-      <p id="mode-note" class="mode-note">Для важных документов выбирайте строгий режим</p>
-    </div>
+    <h1>Локальный переводчик</h1>
+    <p class="subtitle">Переводит тексты и документы. Ничего не отправляется во внешние сервисы</p>
+    <p class="direction">Русский → <span lang="kk">Қазақша</span></p>
   </div>
-  <form class="translator" aria-label="Перевести текст">
-    <div class="panes">
-      <div class="pane"><label for="source">Русский</label><textarea id="source" maxlength="60000" required placeholder="Вставьте текст до 60 000 символов"></textarea></div>
-      <div class="pane"><label for="result" lang="kk">Қазақша</label><textarea id="result" lang="kk" readonly placeholder="Перевод появится здесь"></textarea></div>
+  <form id="text-form" class="translator" aria-label="Перевести текст">
+    <div class="pane pane-source">
+      <label for="source">Исходный текст</label>
+      <textarea id="source" maxlength="60000" placeholder="Введите текст для перевода"></textarea>
+      <div class="pane-foot">
+        <span class="count" id="count">0 из 60 000</span>
+        <button class="btn btn-quiet" id="clear" type="button" disabled>Очистить</button>
+      </div>
     </div>
-    <div class="actions">
-      <button type="submit">Перевести</button>
-      <button id="copy" type="button" disabled>Скопировать перевод</button>
-      <p id="status" role="status"></p>
+    <div class="pane pane-result">
+      <label for="result">Перевод</label>
+      <textarea id="result" lang="kk" readonly placeholder="Здесь появится перевод"></textarea>
+      <div class="pane-foot">
+        <span class="count" id="took"></span>
+        <button class="btn" id="copy" type="button" disabled>Копировать</button>
+      </div>
+    </div>
+    <div class="translate-row">
+      <button class="btn btn-primary" id="translate" type="submit" disabled>Перевести</button>
+      <span class="hint" id="shortcut">Ctrl + Enter</span>
+      <p class="message" id="status" role="status"></p>
     </div>
   </form>
-  <form id="document-form">
-    <div class="document-top">
-      <div><h2>Перевести документ</h2><p class="subtitle">DOCX или PDF с текстовым слоем, до 10 МиБ</p></div>
+  <form id="document-form" class="card">
+    <div>
+      <h2>Перевести документ</h2>
+      <p class="subtitle">DOCX или PDF с текстовым слоем, до 10 МиБ. Сканы не распознаются</p>
     </div>
-    <div class="document-fields">
-      <div class="file-control">
-        <label for="document-file">Выбрать файл</label>
-        <input id="document-file" type="file" accept=".docx,.pdf" required>
-      </div>
-      <label class="check-label"><input id="fixed-layout" type="checkbox"> Сохранить расположение блоков PDF</label>
+    <div class="drop" id="document-drop">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m-4 4 4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+      <label for="document-file">Перетащите файл сюда или выберите</label>
+      <input id="document-file" type="file" accept=".docx,.pdf">
     </div>
-    <div class="actions"><button type="submit">Перевести документ</button></div>
-    <p id="document-status" role="status"></p>
-    <progress id="document-progress" aria-label="Прогресс перевода" hidden></progress>
-    <a id="document-download" class="download" hidden>Скачать черновик в DOCX</a>
+    <label class="check" id="layout-option" hidden><input id="fixed-layout" type="checkbox"> Сохранить расположение блоков, как в исходном PDF</label>
+    <div class="actions">
+      <button class="btn btn-primary" id="document-submit" type="submit" disabled>Перевести документ</button>
+      <a id="document-download" class="btn" hidden>Скачать перевод</a>
+    </div>
+    <progress id="document-progress" aria-label="Ход перевода документа" hidden></progress>
+    <p class="message" id="document-status" role="status"></p>
   </form>
   <footer class="footer"><a href="/docs">Документация API</a></footer>
 </main>
 <script>
-  const mode = document.querySelector('#mode');
-  fetch('/health', {cache: 'no-store'}).then(r => r.json()).then(data => {
-    if (!data.modes?.length) return;
-    const names = {fast: 'Быстрый · CTranslate2', strict: 'Строгий · PyTorch'};
-    mode.replaceChildren(...data.modes.map(key => new Option(names[key], key)));
-    mode.value = data.modes.includes(data.default_mode) ? data.default_mode : data.modes[0];
-  }).catch(() => {});
-  const form = document.querySelector('form');
-  const source = document.querySelector('#source');
-  const result = document.querySelector('#result');
-  const status = document.querySelector('#status');
-  const submit = form.querySelector('[type=submit]');
-  const copy = document.querySelector('#copy');
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    submit.disabled = source.readOnly = copy.disabled = true;
+  const el = id => document.getElementById(id);
+  const source = el('source'), result = el('result'), status = el('status');
+  const translate = el('translate'), copy = el('copy'), clear = el('clear');
+  let busy = false, removed = '';
+  const say = (node, text, kind = '') => { node.textContent = text; node.className = 'message ' + kind; };
+  const seconds = ms => (ms / 1000).toLocaleString('ru', {maximumFractionDigits: 1}) + ' с';
+
+  function refresh() {
+    translate.disabled = busy || !source.value.trim();
+    clear.disabled = busy || (!source.value && !removed);
+    clear.textContent = !source.value && removed ? 'Вернуть текст' : 'Очистить';
+    el('count').textContent = source.value.length.toLocaleString('ru') + ' из 60 000';
+  }
+  function dropResult() {
     result.value = '';
-    status.textContent = 'Перевожу… При первом запросе загружается модель.';
+    el('took').textContent = '';
+    copy.textContent = 'Копировать';
+    copy.disabled = true;
+  }
+  source.addEventListener('input', () => {
+    removed = '';
+    if (result.value) say(status, 'Текст изменён. Нажмите «Перевести», чтобы обновить перевод.', 'busy');
+    else say(status, '');
+    refresh();
+  });
+  clear.addEventListener('click', () => {
+    if (source.value) { removed = source.value; source.value = ''; dropResult(); say(status, ''); }
+    else { source.value = removed; removed = ''; }
+    refresh();
+    source.focus();
+  });
+  source.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); el('text-form').requestSubmit(); }
+  });
+  el('text-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy || !source.value.trim()) return;
+    busy = source.readOnly = true;
+    dropResult();
+    translate.textContent = 'Переводим…';
+    say(status, 'Переводим. Первый раз после запуска это занимает на несколько секунд дольше.', 'busy');
+    refresh();
+    let failed = false;
     try {
       const response = await fetch('/v1/translate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({text: source.value, mode: mode.value || undefined})
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text: source.value})
       });
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Проверьте текст и повторите попытку.');
       result.value = data.translation;
-      status.textContent = 'Готово за ' + (data.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
-        + (data.review_lines.length ? ' Нужна сверка строк: ' + data.review_lines.join(', ') + '.' : '');
       copy.disabled = false;
+      el('took').textContent = 'Готово за ' + seconds(data.elapsed_ms);
+      if (data.review_lines.length) say(status, 'Сверьте с оригиналом строки: ' + data.review_lines.join(', ') + '.', 'warn');
+      else say(status, '');
     } catch (error) {
-      status.textContent = error instanceof TypeError ? 'Нет связи с локальным сервисом.' : error.message;
+      failed = true;
+      say(status, (error instanceof TypeError ? 'Нет связи с переводчиком. Запустите Тіл с рабочего стола.' : error.message)
+        + ' Ваш текст сохранён.', 'error');
     } finally {
-      submit.disabled = source.readOnly = false;
+      busy = source.readOnly = false;
+      translate.textContent = failed ? 'Повторить' : 'Перевести';
+      refresh();
     }
   });
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(result.value);
-      status.textContent = 'Перевод скопирован.';
+      copy.textContent = 'Скопировано';
+      setTimeout(() => copy.textContent = 'Копировать', 2500);
     } catch {
       result.select();
-      status.textContent = 'Нажмите Ctrl+C, чтобы скопировать выделенный текст.';
+      say(status, 'Нажмите Ctrl + C, чтобы скопировать выделенный перевод.', 'warn');
     }
   });
 
-  const documentForm = document.querySelector('#document-form');
-  const documentFile = document.querySelector('#document-file');
-  const documentStatus = document.querySelector('#document-status');
-  const documentProgress = document.querySelector('#document-progress');
-  const documentDownload = document.querySelector('#document-download');
-  const documentSubmit = documentForm.querySelector('button');
-  const fixedLayout = document.querySelector('#fixed-layout');
-  fixedLayout.disabled = true;
-  documentFile.addEventListener('change', () => {
-    fixedLayout.disabled = !documentFile.files[0]?.name.toLowerCase().endsWith('.pdf');
-    fixedLayout.checked = !fixedLayout.disabled;
+  const file = el('document-file'), drop = el('document-drop'), docSubmit = el('document-submit');
+  const docStatus = el('document-status'), progress = el('document-progress'), download = el('document-download');
+  let docBusy = false;
+
+  function chosen() {
+    const item = file.files[0];
+    download.hidden = true;
+    say(docStatus, '');
+    el('layout-option').hidden = !item?.name.toLowerCase().endsWith('.pdf');
+    el('fixed-layout').checked = !el('layout-option').hidden;
+    let problem = '';
+    if (item && !/\.(docx|pdf)$/i.test(item.name)) problem = 'Подходят только DOCX и PDF.';
+    else if (item && item.size > 10 * 1024 * 1024) problem = 'Файл больше 10 МиБ.';
+    if (problem) say(docStatus, problem, 'error');
+    docSubmit.disabled = !item || !!problem;
+  }
+  file.addEventListener('change', chosen);
+  drop.addEventListener('dragover', event => { event.preventDefault(); if (!docBusy) drop.classList.add('active'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('active'));
+  drop.addEventListener('drop', event => {
+    event.preventDefault();
+    drop.classList.remove('active');
+    if (docBusy || !event.dataTransfer.files.length) return;
+    file.files = event.dataTransfer.files;
+    chosen();
   });
 
   async function readJSON(response) {
@@ -124,53 +175,63 @@
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось обработать запрос.');
     return data;
   }
-
-  documentForm.addEventListener('submit', async event => {
+  function report(state) {
+    const lines = ['Черновик готов за ' + seconds(state.elapsed_ms) + '.'];
+    if (state.numeric_warnings.length) lines.push('Оставлен исходный текст из-за расхождений в числах или реквизитах. Фрагменты: ' + state.numeric_warnings.join(', ') + '.');
+    if (state.terminology_warnings.length) lines.push('Проверьте перевод во фрагментах: ' + state.terminology_warnings.join(', ') + '.');
+    if (state.shrunk_blocks) lines.push('Уменьшен шрифт в блоках: ' + state.shrunk_blocks + '.');
+    if (state.layout_warnings?.length) lines.push('Проверьте блоки PDF (страница/блок): ' + state.layout_warnings.map(item => item.page + '/' + item.block + ' (' +
+      (item.reason === 'overflow' ? 'оставлен оригинал, перевод не помещается при ' + item.minimum_pt.toLocaleString('ru') + ' пт'
+        : {font: 'шрифт', terminology: 'смысл или текст', fields: 'реквизиты'}[item.reason]) + ')').join(', ') + '.');
+    if (state.skipped) lines.push('Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.');
+    return lines;
+  }
+  el('document-form').addEventListener('submit', async event => {
     event.preventDefault();
-    documentDownload.hidden = true;
-    documentProgress.hidden = false;
-    documentProgress.removeAttribute('value');
-    documentStatus.textContent = 'Готовлю документ…';
-    documentSubmit.disabled = true;
+    if (docBusy || !file.files[0]) return;
+    docBusy = true;
+    docSubmit.disabled = file.disabled = true;
+    docSubmit.textContent = 'Переводим…';
+    download.hidden = true;
+    progress.hidden = false;
+    progress.removeAttribute('value');
+    say(docStatus, 'Читаем документ…', 'busy');
     try {
       const body = new FormData();
-      if (mode.value) body.append('mode', mode.value);
-      body.append('file', documentFile.files[0]);
-      if (fixedLayout.checked) body.append('layout', 'fixed');
+      file.disabled = false;
+      body.append('file', file.files[0]);
+      file.disabled = true;
+      if (el('fixed-layout').checked) body.append('layout', 'fixed');
       const task = await readJSON(await fetch('/v1/documents', {method: 'POST', body}));
       const url = '/v1/documents/' + encodeURIComponent(task.id);
       for (;;) {
         const state = await readJSON(await fetch(url, {cache: 'no-store'}));
         if (state.status === 'error') throw new Error(state.detail);
         if (state.status === 'done') {
-          documentDownload.href = url + '/download';
-          documentDownload.textContent = state.format === 'pdf' ? 'Скачать PDF' : 'Скачать черновик в DOCX';
-          documentDownload.hidden = false;
-          documentStatus.textContent = 'Черновик готов за ' + (state.elapsed_ms / 1000).toLocaleString('ru') + ' с.'
-            + (state.numeric_warnings.length ? ' Оставлен исходный текст из-за расхождений в числах, ссылках или реквизитах. Фрагменты: ' + state.numeric_warnings.join(', ') + '.' : '')
-            + (state.terminology_warnings.length ? ' Проверьте перевод во фрагментах: ' + state.terminology_warnings.join(', ') + '.' : '')
-            + (state.shrunk_blocks ? ' Уменьшен шрифт в блоках: ' + state.shrunk_blocks + '.' : '')
-            + (state.layout_warnings?.length ? ' Проверьте блоки PDF (страница/блок): '
-              + state.layout_warnings.map(item => item.page + '/' + item.block + ' (' +
-                (item.reason === 'overflow' ? 'оставлен оригинал, перевод не помещается при ' + item.minimum_pt.toLocaleString('ru') + ' пт' :
-                  {font: 'шрифт', terminology: 'смысл или текст', fields: 'реквизиты'}[item.reason]) + ')').join(', ') + '.' : '')
-            + (state.skipped ? ' Пропущено абзацев со сложными элементами Word: ' + state.skipped + '.' : '');
+          download.href = url + '/download';
+          download.textContent = state.format === 'pdf' ? 'Скачать PDF' : 'Скачать черновик в DOCX';
+          download.hidden = false;
+          const lines = report(state);
+          say(docStatus, lines.join('\n'), lines.length > 1 ? 'warn' : '');
           break;
         }
         if (state.total) {
-          documentProgress.max = state.total;
-          documentProgress.value = state.completed;
-          documentStatus.textContent = 'Переведено фрагментов: ' + state.completed + ' из ' + state.total + '.';
+          progress.max = state.total;
+          progress.value = state.completed;
+          say(docStatus, 'Переведено фрагментов: ' + state.completed + ' из ' + state.total, 'busy');
         }
-        await new Promise(resolve => setTimeout(resolve, 700));
+        await new Promise(resolve => setTimeout(resolve, 500));
       }
     } catch (error) {
-      documentStatus.textContent = error instanceof TypeError ? 'Связь с сервисом прервалась.' : error.message;
+      say(docStatus, error instanceof TypeError ? 'Связь с переводчиком прервалась. Повторите попытку.' : error.message, 'error');
     } finally {
-      documentProgress.hidden = true;
-      documentSubmit.disabled = false;
+      docBusy = false;
+      progress.hidden = true;
+      docSubmit.disabled = file.disabled = false;
+      docSubmit.textContent = 'Перевести документ';
     }
   });
+  refresh();
 </script>
 </body>
 </html>

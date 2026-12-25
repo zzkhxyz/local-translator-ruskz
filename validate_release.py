@@ -25,6 +25,11 @@ def run_suite(rows, *, adapter=None, ct2=None):
             os.environ[key] = str(value.resolve())
         else:
             os.environ.pop(key, None)
+    # Without an explicit export the baseline must not pick up the sibling "-ct2" folder.
+    if ct2 is None:
+        os.environ["TRANSLATOR_BACKEND"] = "pytorch"
+    else:
+        os.environ.pop("TRANSLATOR_BACKEND", None)
     load_engine.cache_clear()
     gc.collect()
     started = perf_counter()

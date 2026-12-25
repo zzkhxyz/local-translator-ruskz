@@ -12,9 +12,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--adapter", type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--quantization", choices=("int8", "int16", "float32"), default="int8")
+    parser.add_argument("--output", type=Path, help="default: <model>-ct2 next to the model, which the service picks up")
+    parser.add_argument("--quantization", choices=("float16", "int16", "int8", "float32"), default="float16")
     args = parser.parse_args()
+    args.output = args.output or args.model.resolve().with_name(args.model.resolve().name + "-ct2")
     if args.output.exists():
         parser.error("--output must point to a new directory")
     if not (args.model / "model.safetensors").is_file():

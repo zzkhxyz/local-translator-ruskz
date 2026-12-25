@@ -3,183 +3,251 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Тіл — PDF-конвертер</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314503c%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%277%27%20fill=%27%2314765b%27/%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%23fff%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/ui.css">
 <body>
 <header class="app-header">
   <a class="brand" href="/" aria-label="Тіл, главная">
-    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314503c%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23b08d3c%27/%3E%3C/svg%3E" alt="">
-    <span class="brand-copy"><strong>Тіл</strong><small>Документы</small></span>
+    <img class="brand-mark" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%272%204%2028%2028%27%3E%3Cpath%20d=%27M16%208V23M16%208H8.5C5.5%208%203.5%2010%203.5%2012.6C3.5%2015%205.2%2016.6%207.3%2016.6C9.2%2016.6%2010.4%2015.3%2010.4%2013.8M16%208H23.5C26.5%208%2028.5%2010%2028.5%2012.6C28.5%2015%2026.8%2016.6%2024.7%2016.6C22.8%2016.6%2021.6%2015.3%2021.6%2013.8%27%20fill=%27none%27%20stroke=%27%2314765b%27%20stroke-width=%273%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27/%3E%3Crect%20x=%2710%27%20y=%2726%27%20width=%2712%27%20height=%272.4%27%20rx=%271.2%27%20fill=%27%23c7a64a%27/%3E%3C/svg%3E" alt="">
+    <strong>Тіл</strong>
   </a>
   <nav class="navigation" aria-label="Разделы">
     <a href="/">Переводчик</a>
     <a href="/pdf/" aria-current="page">PDF-конвертер</a>
     <a href="/anonymize/">Обезличивание</a>
   </nav>
-  <span class="local-state">Локальный сервис</span>
+  <span class="local-state">Работает на этом компьютере</span>
 </header>
-<main class="converter-main">
-  <div class="page-heading"><div><h1>PDF-конвертер</h1><p class="subtitle">Конвертация и сжатие файлов</p></div></div>
-  <form id="converter">
-    <div class="converter-options">
-      <div class="operation-field"><label for="operation">Операция</label>
-      <select id="operation">
-      <optgroup label="Конвертация">
-      <option value="images">Изображения → PDF</option>
-      <option value="office">Документ Office → PDF</option>
-      <option value="png">PDF → PNG (ZIP)</option>
-      <option value="jpg">PDF → JPEG (ZIP)</option>
-      <option value="txt">PDF → текст</option>
-      <option value="docx">PDF → DOCX (только текст)</option>
-      <option value="compress">Сжать PDF</option>
-      </optgroup>
-      <optgroup label="Страницы">
-      <option value="merge">Объединить PDF</option>
-      <option value="split">Разделить PDF (ZIP)</option>
-      <option value="extract">Извлечь страницы</option>
-      <option value="delete">Удалить страницы</option>
-      <option value="reorder">Переставить страницы</option>
-      <option value="rotate">Повернуть страницы</option>
-      </optgroup>
-      <optgroup label="Оформление и защита">
-      <option value="watermark">Водяной знак</option>
-      <option value="numbers">Номера страниц</option>
-      <option value="protect">Поставить пароль</option>
-      <option value="unlock">Снять пароль</option>
-      </optgroup>
-      </select></div>
-      <label id="resolution" hidden>Разрешение (DPI)
-        <input id="dpi" type="number" min="72" max="200" value="144">
-      </label>
+<main class="narrow">
+  <div class="page-heading">
+    <h1>PDF-конвертер</h1>
+    <p class="subtitle">Выберите действие, добавьте файл и заберите результат</p>
+  </div>
+  <form id="converter" class="card steps">
+    <fieldset>
+      <legend>1. Что сделать</legend>
+      <div class="group"><p>Конвертировать</p><div class="choices">
+        <label><input type="radio" name="operation" value="images"><span>Изображения в PDF</span></label>
+        <label><input type="radio" name="operation" value="office"><span>Office в PDF</span></label>
+        <label><input type="radio" name="operation" value="docx"><span>PDF в Word (только текст)</span></label>
+        <label><input type="radio" name="operation" value="txt"><span>PDF в текст</span></label>
+        <label><input type="radio" name="operation" value="png"><span>PDF в PNG</span></label>
+        <label><input type="radio" name="operation" value="jpg"><span>PDF в JPEG</span></label>
+        <label><input type="radio" name="operation" value="compress"><span>Сжать PDF</span></label>
+      </div></div>
+      <div class="group"><p>Страницы</p><div class="choices">
+        <label><input type="radio" name="operation" value="merge" checked><span>Объединить</span></label>
+        <label><input type="radio" name="operation" value="split"><span>Разделить</span></label>
+        <label><input type="radio" name="operation" value="extract"><span>Извлечь страницы</span></label>
+        <label><input type="radio" name="operation" value="delete"><span>Удалить страницы</span></label>
+        <label><input type="radio" name="operation" value="reorder"><span>Переставить</span></label>
+        <label><input type="radio" name="operation" value="rotate"><span>Повернуть</span></label>
+      </div></div>
+      <div class="group"><p>Оформление и защита</p><div class="choices">
+        <label><input type="radio" name="operation" value="watermark"><span>Водяной знак</span></label>
+        <label><input type="radio" name="operation" value="numbers"><span>Номера страниц</span></label>
+        <label><input type="radio" name="operation" value="protect"><span>Поставить пароль</span></label>
+        <label><input type="radio" name="operation" value="unlock"><span>Снять пароль</span></label>
+      </div></div>
+    </fieldset>
+    <div>
+      <h3>2. Добавьте файл</h3>
+      <div class="drop" id="drop" style="margin-top:12px">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m-4 4 4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <p id="files-label">Перетащите файлы сюда или выберите</p>
+        <input id="files" class="sr-only" type="file" aria-describedby="hint">
+        <label for="files" class="btn">Выбрать на компьютере</label>
+        <p class="hint" id="hint"></p>
+      </div>
+      <ul class="file-list" id="file-list" aria-label="Выбранные файлы"></ul>
     </div>
     <div class="fields">
-      <label id="pages-field" hidden><span id="pages-label">Страницы</span>
-        <input id="pages" type="text" maxlength="1000" autocomplete="off"></label>
-      <label id="angle-field" hidden>Поворот по часовой стрелке
+      <label class="field" id="pages-field" hidden><span id="pages-label">Страницы</span>
+        <input id="pages" type="text" maxlength="1000" autocomplete="off"><small id="pages-help"></small></label>
+      <label class="field" id="angle-field" hidden>Поворот по часовой стрелке
         <select id="angle"><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
-      <label id="text-field" hidden>Текст водяного знака
-        <input id="text" type="text" maxlength="60" placeholder="Конфиденциально"></label>
-      <label id="password-field" hidden>Пароль PDF
+      <label class="field" id="text-field" hidden>Текст водяного знака
+        <input id="text" type="text" maxlength="60" placeholder="Конфиденциально" autocomplete="off"></label>
+      <label class="field" id="password-field" hidden><span id="password-label">Пароль PDF</span>
         <input id="password" type="password" maxlength="128" autocomplete="off"></label>
+      <label class="check" id="show-field" hidden><input id="show" type="checkbox"> Показать пароль</label>
+      <label class="field" id="resolution" hidden>Качество картинок, DPI
+        <input id="dpi" type="number" min="72" max="200" value="144"><small>От 72 до 200. Чем больше, тем чётче и тяжелее файл</small></label>
     </div>
-    <div class="drop" id="drop">
-      <svg class="drop-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5h15l9 9V41a1.5 1.5 0 0 1-1.5 1.5h-21A1.5 1.5 0 0 1 12 41z"/><path d="M27 5.5v9h9M24 33V21m-5 5 5-5 5 5"/></svg>
-      <label for="files">Выберите или перетащите файлы</label>
-      <input id="files" type="file" aria-describedby="hint selection">
-      <p id="hint"></p>
-      <p id="selection"></p>
+    <div class="actions">
+      <button class="btn btn-primary" id="submit" type="submit" disabled>Объединить PDF</button>
+      <a id="download" class="btn" hidden>Скачать результат</a>
+      <span class="hint" id="need"></span>
     </div>
-    <div class="actions"><button id="submit" type="submit">Конвертировать</button></div>
-    <p id="status" role="status" aria-live="polite"></p>
-    <a id="download" class="download" hidden>Скачать результат</a>
+    <p class="message" id="status" role="status" aria-live="polite"></p>
   </form>
   <footer class="footer"><a href="/pdf/docs">Документация API</a></footer>
 </main>
 <script>
   const el = id => document.getElementById(id);
-  const form = el('converter');
-  const files = el('files');
-  const operation = el('operation');
-  const drop = el('drop');
-  const submit = el('submit');
-  const status = el('status');
-  const download = el('download');
-  let selected = [];
-  let resultURL;
-  let officeAvailable;
-  let busy = false;
-  const isRaster = () => ['png', 'jpg'].includes(operation.value);
+  const form = el('converter'), files = el('files'), drop = el('drop'), submit = el('submit');
+  const status = el('status'), download = el('download');
   const pageTools = ['merge', 'split', 'extract', 'delete', 'reorder', 'rotate', 'watermark', 'numbers', 'protect', 'unlock'];
-  const pageHints = {
-    split: 'Пусто — каждая страница отдельно, или 1-3, 4-6', extract: 'Например: 1-3, 5',
-    delete: 'Например: 2, 4-5', reorder: 'Все страницы в новом порядке: 3, 1, 2', rotate: 'Пусто — все страницы'
-  };
   const fields = ['pages', 'angle', 'text', 'password'];
-  const lock = value => ['operation', 'files', 'dpi', ...fields].forEach(id => el(id).disabled = value);
+  const pageHints = {
+    split: ['Части (необязательно)', '1-3, 4-6', 'Пусто: каждая страница станет отдельным файлом'],
+    extract: ['Какие страницы оставить', '1-3, 5', 'Номера и диапазоны через запятую'],
+    delete: ['Какие страницы удалить', '2, 4-5', 'Номера и диапазоны через запятую'],
+    reorder: ['Новый порядок страниц', '3, 1, 2', 'Перечислите все страницы'],
+    rotate: ['Какие страницы (необязательно)', '1-3, 5', 'Пусто: повернуть все']
+  };
+  const titles = {
+    images: 'Сделать PDF', office: 'Сделать PDF', docx: 'Перевести в Word', txt: 'Извлечь текст', png: 'Сделать PNG', jpg: 'Сделать JPEG',
+    compress: 'Сжать PDF', merge: 'Объединить PDF', split: 'Разделить PDF', extract: 'Извлечь страницы', delete: 'Удалить страницы',
+    reorder: 'Переставить страницы', rotate: 'Повернуть страницы', watermark: 'Добавить водяной знак', numbers: 'Пронумеровать страницы',
+    protect: 'Поставить пароль', unlock: 'Снять пароль'
+  };
+  let selected = [], resultURL, officeAvailable, busy = false;
+  const mode = () => form.elements.operation.value;
+  const many = () => mode() === 'images' || mode() === 'merge';
+  const accepted = () => mode() === 'images' ? ['.png', '.jpg', '.jpeg', '.webp']
+    : mode() === 'office' ? ['.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp'] : ['.pdf'];
+  const say = (text, kind = '') => { status.textContent = text; status.className = 'message ' + kind; };
 
   function clearResult() {
     if (resultURL) URL.revokeObjectURL(resultURL);
     resultURL = undefined;
     download.hidden = true;
-    status.textContent = '';
-    status.className = '';
+    say('');
   }
-
-  function updateSelection(list) {
-    selected = Array.from(list);
-    el('selection').textContent = selected.map(file => file.name).join(', ');
-    clearResult();
+  // Что ещё нужно от пользователя; пустая строка означает, что можно запускать.
+  function missing() {
+    const m = mode();
+    if (m === 'office' && officeAvailable === false) return 'Для этого действия установите LibreOffice';
+    if (!selected.length) return 'Сначала добавьте файл';
+    if (m === 'merge' && selected.length < 2) return 'Добавьте ещё хотя бы один PDF';
+    if (selected.length > 20) return 'Не больше 20 файлов';
+    if (selected.reduce((sum, f) => sum + f.size, 0) > 25 * 1024 * 1024) return 'Все файлы вместе должны быть до 25 МБ';
+    if (['extract', 'delete', 'reorder'].includes(m) && !el('pages').value.trim()) return 'Укажите номера страниц';
+    if (m === 'watermark' && !el('text').value.trim()) return 'Введите текст водяного знака';
+    if (['protect', 'unlock'].includes(m) && !el('password').value) return 'Введите пароль';
+    return '';
   }
-
-  function updateOperation() {
-    const mode = operation.value;
-    files.multiple = mode === 'images' || mode === 'merge';
-    el('pages-field').hidden = !(mode in pageHints);
-    el('pages').placeholder = pageHints[mode] || '';
-    el('angle-field').hidden = mode !== 'rotate';
-    el('text-field').hidden = mode !== 'watermark';
-    el('password-field').hidden = !['protect', 'unlock'].includes(mode);
-    fields.filter(id => id !== 'angle').forEach(id => el(id).value = '');
-    files.accept = mode === 'images' ? '.png,.jpg,.jpeg,.webp'
-      : mode === 'office' ? '.docx,.xlsx,.pptx,.odt,.ods,.odp' : '.pdf';
-    el('resolution').hidden = !isRaster();
-    el('hint').textContent = mode === 'office'
-      ? (officeAvailable === false ? 'Для этой операции нужен LibreOffice.' : 'Один файл DOCX, XLSX, PPTX, ODT, ODS или ODP до 25 МБ.')
-      : mode === 'images' ? 'До 20 файлов PNG, JPEG или WebP. Всего до 25 МБ.'
-      : mode === 'merge' ? 'От 2 до 20 PDF в порядке выбора. Всего до 25 МБ и 200 страниц.'
-      : 'Один PDF до 25 МБ и до 40 страниц.';
-    submit.textContent = mode === 'compress' ? 'Сжать PDF' : pageTools.includes(mode) ? 'Выполнить' : 'Конвертировать';
+  function refresh() {
+    const reason = missing();
+    submit.disabled = busy || !!reason;
+    el('need').textContent = busy ? '' : reason;
   }
-
-  operation.addEventListener('change', () => {
+  function button(label, path, action) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'btn btn-quiet btn-icon';
+    node.setAttribute('aria-label', label);
+    node.title = label;
+    node.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+    node.addEventListener('click', action);
+    return node;
+  }
+  function renderList() {
+    el('file-list').replaceChildren(...selected.map((file, index) => {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = (many() ? index + 1 + '. ' : '') + file.name;
+      const size = document.createElement('span');
+      size.className = 'size';
+      size.textContent = file.size < 1048576 ? Math.max(1, Math.round(file.size / 1024)) + ' КБ' : (file.size / 1048576).toLocaleString('ru', {maximumFractionDigits: 1}) + ' МБ';
+      row.append(name, size);
+      const move = step => () => {
+        if (busy) return;
+        [selected[index], selected[index + step]] = [selected[index + step], selected[index]];
+        changed();
+      };
+      if (many() && selected.length > 1) {
+        const up = button('Выше: ' + file.name, 'm6 14 6-6 6 6', move(-1));
+        const down = button('Ниже: ' + file.name, 'm6 10 6 6 6-6', move(1));
+        up.disabled = !index;
+        down.disabled = index === selected.length - 1;
+        row.append(up, down);
+      }
+      row.append(button('Убрать: ' + file.name, 'M6 6l12 12M18 6 6 18', () => {
+        if (busy) return;
+        selected.splice(index, 1);
+        changed();
+      }));
+      return row;
+    }));
+  }
+  function changed() { clearResult(); renderList(); refresh(); }
+  function add(list) {
+    const fit = Array.from(list).filter(f => accepted().some(ext => f.name.toLowerCase().endsWith(ext)));
+    const rejected = list.length - fit.length;
+    if (fit.length) selected = many() ? selected.concat(fit) : [fit[0]];
+    changed();
+    if (rejected) say('Не добавлено файлов другого формата: ' + rejected + '. Нужны ' + accepted().join(', ') + '.', 'warn');
+    else if (!many() && list.length > 1) say('Для этого действия нужен один файл, взят первый.', 'warn');
     files.value = '';
-    updateSelection([]);
-    updateOperation();
+  }
+  function updateOperation() {
+    const m = mode();
+    const before = selected.length;
+    selected = selected.filter(f => accepted().some(ext => f.name.toLowerCase().endsWith(ext))).slice(0, many() ? 20 : 1);
+    files.multiple = many();
+    files.accept = accepted().join(',');
+    el('files-label').textContent = many() ? 'Перетащите файлы сюда или выберите' : 'Перетащите файл сюда или выберите';
+    el('pages-field').hidden = !(m in pageHints);
+    if (m in pageHints) [el('pages-label').textContent, el('pages').placeholder, el('pages-help').textContent] = pageHints[m];
+    el('angle-field').hidden = m !== 'rotate';
+    el('text-field').hidden = m !== 'watermark';
+    el('password-field').hidden = el('show-field').hidden = !['protect', 'unlock'].includes(m);
+    el('password-label').textContent = m === 'protect' ? 'Новый пароль' : 'Текущий пароль файла';
+    ['pages', 'text', 'password'].forEach(id => el(id).value = '');
+    el('resolution').hidden = !['png', 'jpg'].includes(m);
+    el('hint').textContent = m === 'office' ? 'Один файл DOCX, XLSX, PPTX, ODT, ODS или ODP, до 25 МБ'
+      : m === 'images' ? 'До 20 картинок PNG, JPEG или WebP, всего до 25 МБ. Порядок в списке станет порядком страниц'
+      : m === 'merge' ? 'От 2 до 20 PDF, всего до 25 МБ и 200 страниц. Порядок в списке станет порядком в файле'
+      : 'Один PDF, до 25 МБ и 40 страниц';
+    submit.textContent = titles[m];
+    changed();
+    if (selected.length < before) say('Убраны файлы, которые не подходят для этого действия.', 'warn');
+  }
+
+  form.addEventListener('change', event => {
+    if (event.target.name === 'operation') updateOperation();
+    else if (event.target === files) add(files.files);
   });
-  files.addEventListener('change', () => updateSelection(files.files));
-  drop.addEventListener('dragover', event => {
-    event.preventDefault();
-    if (!busy) drop.classList.add('active');
+  form.addEventListener('input', event => {
+    if (fields.includes(event.target.id) || event.target.id === 'dpi') { clearResult(); refresh(); }
   });
+  el('angle').addEventListener('change', clearResult);
+  el('show').addEventListener('change', () => el('password').type = el('show').checked ? 'text' : 'password');
+  drop.addEventListener('dragover', event => { event.preventDefault(); if (!busy) drop.classList.add('active'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('active'));
   drop.addEventListener('drop', event => {
     event.preventDefault();
     drop.classList.remove('active');
-    if (busy) return;
-    files.files = event.dataTransfer.files;
-    updateSelection(files.files);
+    if (!busy && event.dataTransfer.files.length) add(event.dataTransfer.files);
   });
-  fetch('/pdf/health').then(response => response.json()).then(data => {
-    officeAvailable = data.office_available;
-    updateOperation();
-  }).catch(() => {});
-  updateOperation();
+  fetch('/pdf/health').then(r => r.json()).then(data => { officeAvailable = data.office_available; refresh(); }).catch(() => {});
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || missing()) return;
     clearResult();
-    const mode = operation.value;
+    const m = mode(), compress = m === 'compress';
+    const body = new FormData();
+    for (const file of selected) body.append(compress ? 'file' : 'files', file);
+    if (pageTools.includes(m)) {
+      body.append('operation', m);
+      for (const id of fields) if (!el(id + '-field').hidden) body.append(id, el(id).value);
+    } else if (!compress) {
+      body.append('target', ['images', 'office'].includes(m) ? 'pdf' : m);
+      if (['png', 'jpg'].includes(m)) body.append('dpi', el('dpi').value);
+    }
+    busy = true;
+    const lock = value => form.querySelectorAll('fieldset, #files, .fields input, .fields select').forEach(node => node.disabled = value);
+    lock(true);
+    const label = submit.textContent;
+    submit.textContent = 'Обрабатываем…';
+    refresh();
+    say('Обрабатываем файлы…', 'busy');
     try {
-      if (!selected.length) throw new Error('Выберите файл.');
-      if (mode === 'office' && officeAvailable === false) throw new Error('Установите LibreOffice и перезапустите конвертер.');
-      if (selected.length > 20 || (!files.multiple && selected.length > 1)) throw new Error('Выбрано слишком много файлов.');
-      if (selected.reduce((total, file) => total + file.size, 0) > 25 * 1024 * 1024) throw new Error('Общий размер файлов должен быть до 25 МБ.');
-      busy = true;
-      submit.disabled = true;
-      lock(true);
-      status.textContent = 'Обрабатываю файлы…';
-      const body = new FormData();
-      const compress = mode === 'compress';
-      for (const file of selected) body.append(compress ? 'file' : 'files', file);
-      if (pageTools.includes(mode)) {
-        body.append('operation', mode);
-        for (const id of fields) if (!el(id + '-field').hidden) body.append(id, el(id).value);
-      } else if (!compress) {
-        body.append('target', ['images', 'office'].includes(mode) ? 'pdf' : mode);
-        if (isRaster()) body.append('dpi', el('dpi').value);
-      }
-      const url = compress ? '/pdf/v1/compress' : pageTools.includes(mode) ? '/pdf/v1/pages' : '/pdf/v1/convert';
+      const url = compress ? '/pdf/v1/compress' : pageTools.includes(m) ? '/pdf/v1/pages' : '/pdf/v1/convert';
       const response = await fetch(url, {method: 'POST', body});
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
@@ -190,16 +258,17 @@
       download.href = resultURL;
       download.download = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'result';
       download.hidden = false;
-      status.textContent = 'Файл готов.';
+      say('Файл готов. Нажмите «Скачать результат».');
     } catch (error) {
-      status.className = 'error';
-      status.textContent = error instanceof TypeError ? 'Сервис недоступен. Запустите Тіл с рабочего стола.' : error.message;
+      say(error instanceof TypeError ? 'Сервис недоступен. Запустите Тіл с рабочего стола.' : error.message, 'error');
     } finally {
       busy = false;
-      submit.disabled = false;
       lock(false);
+      submit.textContent = label;
+      refresh();
     }
   });
+  updateOperation();
 </script>
 </body>
 </html>

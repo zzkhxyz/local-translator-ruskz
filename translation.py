@@ -1,8 +1,7 @@
-from contextlib import contextmanager
-from contextvars import ContextVar
 from collections import Counter, OrderedDict
 from functools import lru_cache
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -105,56 +104,58 @@ def _normalize_prose(text):
     return re.sub(r"(?<=[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі])\.(?=\d{2}\.\d{2}\.\d{4})", ". ", text)
 
 
-_mode = ContextVar("translation_mode", default=None)
+engine_device = None
 
 
-def fast_path():
+def ct2_path():
+    """Fast export of the current weights. Its name follows the model so a stale export is never picked up."""
     configured = os.environ.get("TRANSLATOR_CT2_MODEL")
-    return Path(configured) if configured else model_path.with_name("model-ct2-int8")
+    return Path(configured) if configured else model_path.with_name(model_path.name + "-ct2")
 
 
-def default_mode():
-    return "fast" if os.environ.get("TRANSLATOR_CT2_MODEL") else "strict"
+def engine_backend():
+    if (os.environ.get("TRANSLATOR_BACKEND") != "pytorch" and not os.environ.get("TRANSLATOR_ADAPTER")
+            and (ct2_path() / "model.bin").is_file()):
+        return "ctranslate2"
+    return "pytorch"
 
 
-def available_modes():
-    modes = []
-    if (model_path / "model.safetensors").is_file():
-        modes.append("strict")
-    if not os.environ.get("TRANSLATOR_ADAPTER") and (fast_path() / "model.bin").is_file():
-        modes.append("fast")
-    return modes
+def model_present():
+    if engine_backend() == "ctranslate2":
+        return True
+    return (model_path / "model.safetensors").is_file()
 
 
-@contextmanager
-def translation_mode(mode=None):
-    selected = mode or default_mode()
-    if selected not in available_modes():
-        raise HTTPException(503, "Выбранная модель недоступна. Проверьте локальные файлы и адаптер.")
-    token = _mode.set(selected)
-    try:
-        yield selected
-    finally:
-        _mode.reset(token)
+def ct2_translator(path, threads):
+    global engine_device
+    import ctranslate2
+
+    if os.environ.get("TRANSLATOR_DEVICE") != "cpu" and ctranslate2.get_cuda_device_count():
+        try:
+            engine = ctranslate2.Translator(path, device="cuda", compute_type="float16")
+            # CUDA libraries load on first use, so probe before serving requests.
+            engine.translate_batch([["</s>"]], max_decoding_length=1)
+            engine_device = "cuda"
+            return engine
+        except (RuntimeError, ValueError):
+            logging.getLogger(__name__).warning("CUDA is unavailable, translating on CPU.", exc_info=True)
+    engine_device = "cpu"
+    return ctranslate2.Translator(path, device="cpu", compute_type="int16", intra_threads=threads)
 
 
-@lru_cache(maxsize=2)
-def load_engine(mode=None):
-    fast = (mode or default_mode()) == "fast"
-    for key in list(phrase_cache):
-        if isinstance(key, tuple) == fast:
-            del phrase_cache[key]
+@lru_cache(maxsize=1)
+def load_engine():
+    global engine_device
+    phrase_cache.clear()
     threads = runtime_limit("TRANSLATOR_THREADS", 2, 8)
-    if fast:
-        ct2_path = str(fast_path())
-        if os.environ.get("TRANSLATOR_ADAPTER"):
-            raise HTTPException(503, "Для CTranslate2 укажите модель с уже объединёнными весами.")
-        import ctranslate2
+    if engine_backend() == "ctranslate2":
         from transformers import AutoTokenizer
 
-        tokenizer = AutoTokenizer.from_pretrained(ct2_path, local_files_only=True)
-        engine = ctranslate2.Translator(ct2_path, device="cpu", compute_type="default", intra_threads=threads)
-        return None, tokenizer, engine
+        path = str(ct2_path())
+        tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        return None, tokenizer, ct2_translator(path, threads)
+    if os.environ.get("TRANSLATOR_CT2_MODEL") and os.environ.get("TRANSLATOR_ADAPTER"):
+        raise HTTPException(503, "Для CTranslate2 укажите модель с уже объединёнными весами.")
     if not (model_path / "model.safetensors").is_file():
         raise HTTPException(503, "Файлы модели не найдены.")
     import torch
@@ -173,6 +174,7 @@ def load_engine(mode=None):
 
         model = PeftModel.from_pretrained(model, adapter_path, local_files_only=True)
         model = model.merge_and_unload()
+    engine_device = "cpu"
     return torch, tokenizer, model.eval()
 
 
@@ -186,8 +188,7 @@ def runtime_limit(name, default, limit, *, minimum=1):
 
 def ready_engine():
     with engine_load_lock:
-        selected = _mode.get()
-        return load_engine(selected) if selected and selected != default_mode() else load_engine()
+        return load_engine()
 
 
 def numeric_fields(text):
@@ -512,18 +513,16 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                                        if page_number[2] else f"{page_number[1]}-бет")
         pieces = [piece for piece in pieces if piece not in translations]
     cache_size = runtime_limit("TRANSLATOR_CACHE_SIZE", 0, 8192, minimum=0) if sentencewise else 0
-    def cache_key(text):
-        return ("fast", text) if (_mode.get() or default_mode()) == "fast" else text
-
     if cache_size:
         for piece in pieces:
-            if cache_key(piece) in phrase_cache:
-                translations[piece] = phrase_cache[cache_key(piece)]
-                phrase_cache.move_to_end(cache_key(piece))
+            if piece in phrase_cache:
+                translations[piece] = phrase_cache[piece]
+                phrase_cache.move_to_end(piece)
         pieces = [piece for piece in pieces if piece not in translations]
     pieces.sort(key=len)
     invalid = set()
-    batch_size = runtime_limit("TRANSLATOR_BATCH_SIZE", 8 if torch is None else 4, 16)
+    on_gpu = torch is None and engine_device == "cuda"
+    batch_size = 32 if on_gpu else runtime_limit("TRANSLATOR_BATCH_SIZE", 8 if torch is None else 4, 16)
     for offset in range(0, len(pieces), batch_size):
         batch = pieces[offset:offset + batch_size]
         prepared = [mask_long_identifiers(model_prose(source),
@@ -546,7 +545,7 @@ def translate_paragraphs(paragraphs, progress=lambda completed, total: None, *, 
                     if (len(source) + len(result) <= 4096 and source not in invalid
                             and result != source and protected_fields(source) == protected_fields(result)
                             and not quality_issues(source, result)):
-                        phrase_cache[cache_key(source)] = result
+                        phrase_cache[source] = result
                 while len(phrase_cache) > cache_size:
                     phrase_cache.popitem(last=False)
         progress(min(offset + len(batch), len(pieces)), len(pieces))
@@ -579,9 +578,11 @@ def generate_candidates(torch, tokenizer, model, batch, *, retry):
         results = model.translate_batch(
             [tokenizer.convert_ids_to_tokens(ids) for ids in encoded],
             beam_size=6 if retry else 4, num_hypotheses=3 if retry else 1,
-            repetition_penalty=1 if retry else 1.15, no_repeat_ngram_size=3,
+            # No n-gram ban: here it forbids legitimate repeats ("міндеттенеді" twice) and the model
+            # invents non-words instead. Loops are caught by quality_issues and max_decoding_length.
+            repetition_penalty=1 if retry else 1.15,
             max_input_length=0, max_decoding_length=maximum, return_end_token=True,
-            max_batch_size=8, min_decoding_length=0,
+            max_batch_size=32 if engine_device == "cuda" else 8, min_decoding_length=0,
         )
         decoded = []
         for result in results:
